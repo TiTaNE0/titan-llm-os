@@ -11,6 +11,7 @@
 #             but loud rather than silent.
 # Persona Gate: Executioner (enforced via persona_check.sh).
 # Telemetry: MANDATORY per Composition Rule 3.
+# Flip to done: also triggers task_metrics_line.sh (best-effort per-task metrics row, silent).
 #
 # Exit codes:
 #   0  success
@@ -154,5 +155,9 @@ trap - EXIT
 
 END_TS_MS=$(($(date +%s) * 1000))
 "$SCRIPT_DIR/emit_telemetry.sh" set_task_status success $((END_TS_MS - START_TS_MS)) null "$SOURCE_PERSONA" 2>/dev/null || true
+
+if [[ "$TO_STATUS" == "done" ]]; then
+  "$SCRIPT_DIR/task_metrics_line.sh" --task-path "$TASK_PATH" >/dev/null 2>&1 || true
+fi
 
 exit 0

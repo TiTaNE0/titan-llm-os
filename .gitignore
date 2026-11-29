@@ -60,6 +60,7 @@
 # Structure dirs are anchored by .gitkeep which stays tracked.
 04_Logs/*.md
 04_Logs/Telemetry/*.jsonl
+04_Logs/Telemetry/tasks/
 04_Logs/Errors/*.md
 04_Logs/Delegations/
 
