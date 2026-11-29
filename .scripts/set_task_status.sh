@@ -11,6 +11,7 @@
 #             but loud rather than silent.
 # Persona Gate: Executioner (enforced via persona_check.sh).
 # Telemetry: MANDATORY per Composition Rule 3.
+# Flip to in_progress: stamps `in_progress_at` (UTC) once, if absent; commit_task.sh reads it.
 # Flip to done: also triggers task_metrics_line.sh (best-effort per-task metrics row, silent).
 #
 # Exit codes:
@@ -131,14 +132,18 @@ fi
 TMP_FILE="$(mktemp "$TASK_PATH.XXXXXX")"
 trap 'rm -f "$TMP_FILE"' EXIT
 
-awk -v from="$FROM_STATUS" -v to="$TO_STATUS" '
+STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+awk -v from="$FROM_STATUS" -v to="$TO_STATUS" -v stamp="$STAMP" '
   /^---$/ {
     c++
+    if (c == 2 && to == "in_progress" && !seen_stamp) print "in_progress_at: " stamp
     print
     if (c >= 2) in_yaml = 0
     else in_yaml = 1
     next
   }
+  in_yaml && /^in_progress_at:/ { seen_stamp = 1 }
   in_yaml && $0 ~ "^status:[[:space:]]*" from "[[:space:]]*$" {
     print "status: " to
     next

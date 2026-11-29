@@ -39,11 +39,14 @@
 #   COMMIT_BRANCH=<name|none>
 #   COMMIT_SHA=<sha|none>
 #   COMMIT_STAGED=<n>
+#   COMMIT_TESTS=<n>
 #   SKIPPED: <path> (<outside-repo|not-found|ignored|directory|clean>)   (0..n)
 #   WARN_OUT_OF_LIST: <path>                                             (0..n)
 #   IGNORED: <path> (out-of-list, not committed)                         (0..n)
 #   WARN: swept into commit: <path>                                      (0..n)
 #   NOTE: committed onto <branch> without switching (...)              (0..1)
+#   TESTS: <n> test file(s) added ... | none found (...) | none added (start instant unavailable: <reason>)   (1)
+#   TEST_ADDED: <path>                                                   (0..n)
 # Interactive runs print WARN_OUT_OF_LIST for dirty out-of-list paths; --run-id runs
 # print IGNORED for out-of-list TRACKED paths instead (others' edits never block).
 # WARN: swept into commit names a path outside the list that a hook or a concurrent
@@ -51,6 +54,12 @@
 # When `git switch` onto an existing orch/<id>/<slug> would overwrite others' edits, or
 # a new --run-id branch cut from staging cannot be switched to because of others' edits,
 # the commit is built from a temporary index and the branch ref moved; HEAD stays put.
+# Task acceptance tests: untracked, non-ignored files in the repo's test tree (first path
+# component tests|test|__tests__|spec|e2e, or basename *.test.* / *.spec.* / *_test.go)
+# whose creation time (birth time, else mtime) is at or after the task file's
+# `in_progress_at` frontmatter stamp (written once by set_task_status.sh on the first flip
+# to in_progress) join the task commit and count as in-list. Without a usable stamp nothing
+# extra is committed and TESTS: says why. Every commit gets one `Acceptance tests:` body line.
 
 set -euo pipefail
 
@@ -316,6 +325,95 @@ done < "$WORK/staged.z"
 
 cat "$WORK/tracked" "$WORK/untracked" "$WORK/staged" | sort -u > "$WORK/dirty"
 
+# ---------------------------------------------------------------------------
+# 4b. Task acceptance tests: untracked test-tree files created at or after the
+# task's in_progress_at stamp ride along with the task commit.
+# ---------------------------------------------------------------------------
+: > "$WORK/tests"
+START_EPOCH=""
+START_ISO=""
+TESTS_WHY=""
+STAT_FLAVOUR=""
+
+# task_start_epoch — sets START_EPOCH/START_ISO, or TESTS_WHY when unusable.
+task_start_epoch() {
+  local raw v ep=""
+  raw="$(awk '
+    /^---$/ { c++; if (c == 2) exit; next }
+    c == 1 && /^in_progress_at:/ { sub(/^in_progress_at:/, ""); print; exit }
+  ' "$TASK_PATH" | tr -d '\r')"
+  v="${raw#"${raw%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  case "$v" in
+    \"*\") v="${v#\"}"; v="${v%\"}" ;;
+    \'*\') v="${v#\'}"; v="${v%\'}" ;;
+  esac
+  if [[ -z "$v" ]]; then
+    TESTS_WHY="no in_progress_at in task frontmatter"; return 0
+  fi
+  if [[ ! "$v" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+    TESTS_WHY="in_progress_at malformed: $v"; return 0
+  fi
+  ep="$(TZ=UTC date -u -d "$v" +%s 2>/dev/null)" || ep=""
+  if [[ ! "$ep" =~ ^[0-9]+$ ]]; then
+    ep="$(TZ=UTC date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$v" +%s 2>/dev/null)" || ep=""
+  fi
+  if [[ ! "$ep" =~ ^[0-9]+$ ]]; then
+    TESTS_WHY="in_progress_at not parsable on this platform"; return 0
+  fi
+  if stat -c %W "$TOP" >/dev/null 2>&1; then
+    STAT_FLAVOUR="gnu"
+  elif stat -f %B "$TOP" >/dev/null 2>&1; then
+    STAT_FLAVOUR="bsd"
+  else
+    TESTS_WHY="file times unavailable (stat)"; return 0
+  fi
+  START_EPOCH="$ep"
+  START_ISO="$v"
+}
+
+# file_ctime <abs> — birth time when reported above zero, else mtime; empty if unknown.
+file_ctime() {
+  local b="" m=""
+  if [[ "$STAT_FLAVOUR" == "gnu" ]]; then
+    b="$(stat -c %W "$1" 2>/dev/null)" || b=""
+    m="$(stat -c %Y "$1" 2>/dev/null)" || m=""
+  else
+    b="$(stat -f %B "$1" 2>/dev/null)" || b=""
+    m="$(stat -f %m "$1" 2>/dev/null)" || m=""
+  fi
+  if [[ "$b" =~ ^[0-9]+$ && "$b" -gt 0 ]]; then printf '%s' "$b"
+  elif [[ "$m" =~ ^[0-9]+$ ]]; then printf '%s' "$m"
+  fi
+}
+
+# in_test_tree <rel> — generic test-tree rule (string match only).
+in_test_tree() {
+  case "$1" in
+    tests/*|test/*|__tests__/*|spec/*|e2e/*) return 0 ;;
+  esac
+  case "${1##*/}" in
+    *.test.*|*.spec.*|*_test.go) return 0 ;;
+  esac
+  return 1
+}
+
+task_start_epoch
+if [[ -n "$START_EPOCH" ]]; then
+  while IFS= read -r rel; do
+    [[ -z "$rel" ]] && continue
+    [[ "$rel" == */ || -d "$TOP/$rel" ]] && continue
+    grep -Fxq -- "$rel" "$WORK/list_all" && continue
+    in_test_tree "$rel" || continue
+    ct="$(file_ctime "$TOP/$rel")"
+    if [[ -n "$ct" && "$ct" -ge "$START_EPOCH" ]]; then
+      printf '%s\n' "$rel" >> "$WORK/tests"
+      printf '%s\n' "$rel" >> "$WORK/list_all"
+      printf '%s\n' "$rel" >> "$WORK/cand"
+    fi
+  done < "$WORK/untracked"
+fi
+
 # out_of_list <file> — lines of <file> not present in the spec list.
 out_of_list() { grep -Fxv -f "$WORK/list_all" "$1" || true; }
 # join_csv — stdin lines to "a, b, c".
@@ -343,8 +441,20 @@ done < "$WORK/cand"
 NOTE=""
 
 emit_result() { # emit_result <branch> <sha> <staged-count>
-  printf 'COMMIT_BRANCH=%s\nCOMMIT_SHA=%s\nCOMMIT_STAGED=%s\n' "$1" "$2" "$3"
+  local added n_added
+  added="$({ grep -Fx -f "$WORK/tests" "$WORK/committed" || true; } | sort)"
+  n_added=0
+  if [[ -n "$added" ]]; then n_added="$(printf '%s\n' "$added" | wc -l | tr -d ' ')"; fi
+  printf 'COMMIT_BRANCH=%s\nCOMMIT_SHA=%s\nCOMMIT_STAGED=%s\nCOMMIT_TESTS=%s\n' "$1" "$2" "$3" "$n_added"
   if [[ -n "$NOTE" ]]; then printf 'NOTE: %s\n' "$NOTE"; fi
+  if [[ -z "$START_EPOCH" ]]; then
+    printf 'TESTS: none added (start instant unavailable: %s)\n' "$TESTS_WHY"
+  elif [[ "$n_added" -gt 0 ]]; then
+    printf 'TESTS: %s test file(s) added to the commit (untracked under the test tree, created at or after in_progress_at %s)\n' "$n_added" "$START_ISO"
+  else
+    printf 'TESTS: none found (no untracked test-tree file created at or after in_progress_at %s)\n' "$START_ISO"
+  fi
+  if [[ -n "$added" ]]; then printf '%s\n' "$added" | while IFS= read -r w; do printf 'TEST_ADDED: %s\n' "$w"; done; fi
   cat "$WORK/skipped"
   { grep -Fxv -f "$WORK/list_all" "$WORK/committed" || true; } | while IFS= read -r w; do
     printf 'WARN: swept into commit: %s\n' "$w"
@@ -479,6 +589,13 @@ build_message() {
   {
     printf 'task(%s): %s\n\n' "$project" "$TASK_NAME"
     printf 'Closes [[%s]] via /close_task.\n' "$TASK_NAME"
+    if [[ -z "$START_EPOCH" ]]; then
+      printf 'Acceptance tests: none added (start instant unavailable: %s).\n' "$TESTS_WHY"
+    elif [[ -s "$WORK/tests" ]]; then
+      printf 'Acceptance tests: %s file(s) created after in_progress_at %s.\n' "$(wc -l < "$WORK/tests" | tr -d ' ')" "$START_ISO"
+    else
+      printf 'Acceptance tests: none found (no untracked test-tree file created after in_progress_at %s).\n' "$START_ISO"
+    fi
     if [[ -n "$RUN_ID" ]]; then printf '\nOrchestrator run: %s\n' "$RUN_ID"; fi
   } > "$WORK/msg"
 }

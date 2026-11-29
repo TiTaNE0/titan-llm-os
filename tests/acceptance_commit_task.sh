@@ -43,7 +43,7 @@ SHIM="$TMP/shim"
 GITLOG="$TMP/git_calls.log"
 : > "$GITLOG"
 mkdir -p "$S" "$V/04_Logs/Telemetry" "$V/02_Tasks/Proj" "$SHIM" "$TMP/outside"
-cp "$SCRIPTS/commit_task.sh" "$SCRIPTS/lib_section.sh" "$SCRIPTS/persona_check.sh" "$SCRIPTS/emit_telemetry.sh" "$S/"
+cp "$SCRIPTS/commit_task.sh" "$SCRIPTS/lib_section.sh" "$SCRIPTS/persona_check.sh" "$SCRIPTS/emit_telemetry.sh" "$SCRIPTS/set_task_status.sh" "$S/"
 state_persona() {
   printf '{\n  "persona": "%s",\n  "session_id": "acc",\n  "started_at": "2026-06-14T00:00:00Z",\n  "agent_surface": "test"\n}\n' "$1" > "$V/.session_state.json"
 }
@@ -1000,6 +1000,141 @@ has "spec-writer documents the machine-read Files touched grammar" "$(cat "$KIT/
 fi
 
 has "queue_attention still allows close_gate" "$(grep -n 'ALLOWED_STATES' "$SCRIPTS/queue_attention.sh" | head -n 3)" "close_gate"
+
+# ===========================================================================
+section "(t) task acceptance tests ride along"
+# ===========================================================================
+# mk_acc_task <Name> [stamp-line]: status todo (no stamp line) or in_progress with the stamp line verbatim.
+mk_acc_task() {
+  local name="$1" stamp="${2:-}" st="todo"
+  [ -n "$stamp" ] && st="in_progress"
+  {
+    printf -- '---\nproject: [[Proj]]\nstatus: %s\n' "$st"
+    [ -n "$stamp" ] && printf '%s\n' "$stamp"
+    printf -- '---\n\n# Task: %s\n\n## Spec: %s\n\n### Files touched\n- [EDIT] `src/one.sh`\n- [NEW] `src/two.sh`\n\n### Risks\n- none\n' "$name" "$name"
+  } > "$V/02_Tasks/Proj/$name.md"
+}
+aflip() { # aflip <Name>: todo -> in_progress through the real atom, under the bash 3.2 shim
+  ( cd "$TMP" && env PATH="$SHIM:$PATH" bash "$S/set_task_status.sh" --task-path "$V/02_Tasks/Proj/$1.md" \
+      --from-status todo --to-status in_progress --source-persona Executioner ) >/dev/null 2>&1 || fail "flip $1 to in_progress"
+}
+mk_src_repo() { mk_repo main; mkdir -p "$REPO/src"; printf 'one0\n' > "$REPO/src/one.sh"; g add -A; g commit -q -m src; }
+now_iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+body_lines() { g log -1 --format=%b | grep -c '^Acceptance tests:' || true; }
+tests_lines() { printf '%s\n' "$OUT" | grep -c '^TESTS:' || true; }
+contract() { # contract <label>: marker shape of an exit-0 run
+  eq "$1: COMMIT_BRANCH is the first stdout line" "$(printf '%s\n' "$OUT" | head -n 1 | cut -d= -f1)" "COMMIT_BRANCH"
+  has "$1: COMMIT_TESTS printed" "$OUT" "COMMIT_TESTS="
+  eq "$1: exactly one TESTS line" "$(tests_lines)" "1"
+}
+
+# --- DoD 4: other repo, subdirectory cwd, no harness assumption
+mk_acc_task Acc_Repo
+mk_src_repo
+mkdir -p "$REPO/tests"
+sleep 1
+aflip Acc_Repo
+printf 'one1\n' > "$REPO/src/one.sh"; printf 'two\n' > "$REPO/src/two.sh"
+printf 'x\n' > "$REPO/tests/acceptance-login.test.ts"
+printf 'x\n' > "$REPO/sub/widget.test.ts"
+mkdir -p "$REPO/pkg" "$REPO/docs/tests"
+printf 'x\n' > "$REPO/pkg/x_test.go"
+printf 'x\n' > "$REPO/docs/tests/helper.sh"
+printf 'x\n' > "$REPO/tests/ignored.log"
+run "$REPO/sub" --task-path "$V/02_Tasks/Proj/Acc_Repo.md" --source-persona Executioner
+rc_is "stamped close from a subdirectory" 0
+contract "Acc_Repo"
+eq "commit holds sources and the three test files" "$(committed)" "$(sorted pkg/x_test.go src/one.sh src/two.sh sub/widget.test.ts tests/acceptance-login.test.ts)"
+has "COMMIT_TESTS=3" "$OUT" "COMMIT_TESTS=3"
+has "nested docs/tests file reported out-of-list" "$OUT" "WARN_OUT_OF_LIST: docs/tests/helper.sh"
+hasnt "nested docs/tests file not committed" "$(committed)" "docs/tests/helper.sh"
+hasnt "ignored file not committed" "$(committed)" "ignored.log"
+hasnt "ignored file not reported" "$OUT" "ignored.log"
+eq "one Acceptance tests body line" "$(body_lines)" "1"
+
+# --- DoD 2: malformed, future and quoted stamps
+mk_acc_task Acc_Bad "in_progress_at: yesterday"
+mk_src_repo
+printf 'one1\n' > "$REPO/src/one.sh"; mkdir -p "$REPO/tests"; printf 'x\n' > "$REPO/tests/t.sh"
+irun Acc_Bad
+rc_is "malformed stamp" 0
+contract "Acc_Bad"
+has "malformed stamp says why" "$OUT" "TESTS: none added (start instant unavailable: in_progress_at malformed: yesterday)"
+has "malformed: COMMIT_TESTS=0" "$OUT" "COMMIT_TESTS=0"
+eq "malformed: only the listed file is committed" "$(committed)" "src/one.sh"
+eq "malformed: one body line" "$(body_lines)" "1"
+
+FUT="$(date -u -v+1H +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)"
+mk_acc_task Acc_Future "in_progress_at: $FUT"
+mk_src_repo
+printf 'one1\n' > "$REPO/src/one.sh"; mkdir -p "$REPO/tests"; printf 'x\n' > "$REPO/tests/t.sh"
+irun Acc_Future
+rc_is "future stamp" 0
+contract "Acc_Future"
+has "future stamp: none found" "$OUT" "TESTS: none found"
+eq "future: only the listed file is committed" "$(committed)" "src/one.sh"
+has "future: body says none found" "$(g log -1 --format=%b)" "Acceptance tests: none found"
+eq "future: one body line" "$(body_lines)" "1"
+
+mk_acc_task Acc_Quoted "in_progress_at: \"$(now_iso)\""
+mk_src_repo
+mkdir -p "$REPO/tests"; printf 'x\n' > "$REPO/tests/t.sh"
+printf 'one1\n' > "$REPO/src/one.sh"
+irun Acc_Quoted
+rc_is "quoted stamp" 0
+contract "Acc_Quoted"
+has "quoted stamp is accepted and the file picked" "$OUT" "TEST_ADDED: tests/t.sh"
+eq "quoted: commit holds source and test" "$(committed)" "$(sorted src/one.sh tests/t.sh)"
+eq "quoted: one body line" "$(body_lines)" "1"
+
+# --- nested git repo under tests/ is never picked
+mk_acc_task Acc_Nested
+mk_src_repo
+sleep 1
+aflip Acc_Nested
+printf 'one1\n' > "$REPO/src/one.sh"
+mkdir -p "$REPO/tests/vendored"
+git -C "$REPO/tests/vendored" init -q
+printf 'x\n' > "$REPO/tests/vendored/f.txt"
+git -C "$REPO/tests/vendored" add -A
+git -C "$REPO/tests/vendored" -c user.name=t -c user.email=t@t commit -q -m v
+irun Acc_Nested
+rc_is "nested repo close" 0
+contract "Acc_Nested"
+eq "nested: only the listed file is committed" "$(committed)" "src/one.sh"
+hasnt "nested: no gitlink in the commit" "$(g ls-tree -r HEAD)" "160000"
+has "nested: still untracked" "$(g ls-files --others --exclude-standard)" "tests/vendored/"
+has "nested: COMMIT_TESTS=0" "$OUT" "COMMIT_TESTS=0"
+eq "nested: one body line" "$(body_lines)" "1"
+has "nested: body says none found" "$(g log -1 --format=%b)" "Acceptance tests: none found"
+
+# --- DoD 1: tests-only close, then a no-op re-run
+mk_acc_task Acc_Only
+mk_src_repo
+sleep 1
+aflip Acc_Only
+mkdir -p "$REPO/tests/acc"; printf 'x\n' > "$REPO/tests/acc/t.sh"
+MAIN_ONLY="$(head_ref main)"
+irun Acc_Only
+rc_is "tests-only close" 0
+contract "Acc_Only"
+eq "tests-only: one commit" "$(g rev-parse HEAD~1)" "$MAIN_ONLY"
+eq "tests-only: only the test file" "$(committed)" "tests/acc/t.sh"
+has "tests-only: COMMIT_TESTS=1" "$OUT" "COMMIT_TESTS=1"
+eq "tests-only: one body line" "$(body_lines)" "1"
+irun Acc_Only
+rc_is "re-run" 0
+contract "Acc_Only re-run"
+has "re-run is a no-op" "$OUT" "COMMIT_SHA=none"
+has "re-run COMMIT_TESTS=0" "$OUT" "COMMIT_TESTS=0"
+
+# --- refusal keeps stdout empty
+mk_acc_task Acc_Detached "in_progress_at: $(now_iso)"
+mk_src_repo
+g checkout -q --detach
+irun Acc_Detached
+rc_is "detached HEAD with a stamped task" 3
+eq "refusal: stdout stays empty" "$OUT" ""
 
 # ===========================================================================
 echo

@@ -27,7 +27,9 @@ trap 'rm -rf "$TMP"' EXIT
 V="$TMP/vault"
 S="$V/.scripts"
 mkdir -p "$S" "$V/04_Logs/Telemetry" "$V/02_Tasks/Proj" "$TMP/outside"
-cp "$SCRIPTS/commit_task.sh" "$SCRIPTS/lib_section.sh" "$SCRIPTS/persona_check.sh" "$SCRIPTS/emit_telemetry.sh" "$S/"
+cp "${COMMIT_TASK_SRC:-$SCRIPTS/commit_task.sh}" "$S/commit_task.sh"
+cp "$SCRIPTS/lib_section.sh" "$SCRIPTS/persona_check.sh" "$SCRIPTS/emit_telemetry.sh" "$SCRIPTS/set_task_status.sh" "$S/"
+chmod +x "$S/commit_task.sh"
 printf '{\n  "persona": "Executioner",\n  "session_id": "smoke",\n  "started_at": "2026-06-14T00:00:00Z",\n  "agent_surface": "test"\n}\n' > "$V/.session_state.json"
 
 fail() { echo "FAIL: $1" >&2; exit 1; }
@@ -662,6 +664,131 @@ run_ct "$R9B" "${CT[@]}"
 eq "$RC" 2 "fallback interactive exit code"
 eq "$(grep -c '^E2:' "$TMP/err")" "1" "fallback interactive one E2 line ($(cat "$TMP/err"))"
 if git -C "$R9B" show-ref --verify --quiet refs/heads/task/Fix_Thing; then fail "fallback interactive created a task branch"; fi
+
+# --- Acceptance tests ride along (in_progress_at stamp + test tree)
+mk_todo_task() { # mk_todo_task <Name>: status todo, no stamp, spec lists src/one.sh (EDIT) + src/two.sh (NEW)
+  cat > "$V/02_Tasks/Proj/$1.md" <<EOF
+---
+project: [[Proj]]
+status: todo
+---
+
+# Task: $1
+
+## Spec: $1
+
+### Files touched
+- [EDIT] \`src/one.sh\`
+- [NEW] \`src/two.sh\`
+
+### Risks
+- none
+EOF
+}
+mk_src_repo() { # mk_src_repo <dir> <branch>: mk_repo plus tracked src/one.sh
+  mk_repo "$1" "$2"
+  mkdir -p "$1/src"; printf 'one0\n' > "$1/src/one.sh"
+  git -C "$1" add -A; git -C "$1" commit -q -m src
+}
+flip() { # flip <Name> <from> <to>
+  (cd "$TMP" && "$S/set_task_status.sh" --task-path "$V/02_Tasks/Proj/$1.md" --from-status "$2" --to-status "$3" --source-persona Executioner) \
+    || fail "flip $1 $2 -> $3"
+}
+fm_stamp_count() { awk '/^---$/ { c++; if (c == 2) exit; next } c == 1 && /^in_progress_at:/ { n++ } END { print n + 0 }' "$1"; }
+body_of() { awk '/^---$/ { c++; next } c >= 2 { print }' "$1"; }
+
+# S1 stamp is written once, body untouched; other transitions add none
+mk_todo_task Acc_Stamp
+AS="$V/02_Tasks/Proj/Acc_Stamp.md"
+BODY_BEFORE="$(body_of "$AS")"
+flip Acc_Stamp todo in_progress
+eq "$(fm_stamp_count "$AS")" 1 "S1 exactly one in_progress_at line"
+grep -Eq '^in_progress_at: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$AS" || fail "S1 stamp format"
+eq "$(body_of "$AS")" "$BODY_BEFORE" "S1 body unchanged"
+STAMP1="$(grep '^in_progress_at:' "$AS")"
+sleep 1
+flip Acc_Stamp in_progress blocked
+flip Acc_Stamp blocked in_progress
+eq "$(fm_stamp_count "$AS")" 1 "S1 still one stamp after re-flip"
+eq "$(grep '^in_progress_at:' "$AS")" "$STAMP1" "S1 stamp unchanged by re-flip"
+mk_todo_task Acc_Nostamp
+flip Acc_Nostamp todo blocked
+eq "$(fm_stamp_count "$V/02_Tasks/Proj/Acc_Nostamp.md")" 0 "S1 todo->blocked adds no stamp"
+
+# T1 regression: test folder created after the flip rides along; unrelated and old files do not
+mk_todo_task Acc_Tests
+RT1="$TMP/t1"
+mk_src_repo "$RT1" main
+mkdir -p "$RT1/tests/acceptance/Old_Task"; printf 'old\n' > "$RT1/tests/acceptance/Old_Task/test_old.sh"
+sleep 1
+flip Acc_Tests todo in_progress
+printf 'one1\n' > "$RT1/src/one.sh"; printf 'two\n' > "$RT1/src/two.sh"
+mkdir -p "$RT1/tests/acceptance/Acc_Folder/fixtures"
+printf 't\n' > "$RT1/tests/acceptance/Acc_Folder/test_a.sh"; printf '{}\n' > "$RT1/tests/acceptance/Acc_Folder/fixtures/f.json"
+printf 'n\n' > "$RT1/notes.txt"; printf 's\n' > "$RT1/src/scratch.txt"
+MAIN_T1="$(git -C "$RT1" rev-parse main)"
+run_ct "$RT1" --task-path "$V/02_Tasks/Proj/Acc_Tests.md" --source-persona Executioner
+eq "$RC" 0 "T1 exit code (stderr: $(cat "$TMP/err"))"
+eq "$(git -C "$RT1" symbolic-ref --short HEAD)" "task/Acc_Tests" "T1 branch"
+eq "$(committed_files "$RT1")" "src/one.sh,src/two.sh,tests/acceptance/Acc_Folder/fixtures/f.json,tests/acceptance/Acc_Folder/test_a.sh" "T1 committed files"
+eq "$(git -C "$RT1" rev-parse 'HEAD~1')" "$MAIN_T1" "T1 one commit"
+UNTR="$(git -C "$RT1" ls-files --others --exclude-standard)"
+for f in notes.txt src/scratch.txt tests/acceptance/Old_Task/test_old.sh; do
+  printf '%s\n' "$UNTR" | grep -qx "$f" || fail "T1 $f must stay untracked"
+done
+grep -qx 'COMMIT_TESTS=2' "$TMP/out" || fail "T1 COMMIT_TESTS"
+grep -q '^TESTS: 2 test file(s) added to the commit' "$TMP/out" || fail "T1 TESTS line"
+grep -qx 'TEST_ADDED: tests/acceptance/Acc_Folder/test_a.sh' "$TMP/out" || fail "T1 TEST_ADDED test_a"
+grep -qx 'TEST_ADDED: tests/acceptance/Acc_Folder/fixtures/f.json' "$TMP/out" || fail "T1 TEST_ADDED f.json"
+for f in notes.txt src/scratch.txt tests/acceptance/Old_Task/test_old.sh; do
+  grep -qx "WARN_OUT_OF_LIST: $f" "$TMP/out" || fail "T1 WARN_OUT_OF_LIST $f"
+done
+if grep -q 'WARN_OUT_OF_LIST: tests/acceptance/Acc_Folder' "$TMP/out"; then fail "T1 Acc_Folder reported out-of-list"; fi
+eq "$(git -C "$RT1" log -1 --format=%b | grep -c 'Acceptance tests: 2 file(s)')" 1 "T1 body Acceptance tests line"
+
+# T2 Orchestrator
+mk_todo_task Acc_Orch
+RT2="$TMP/t2"
+mk_src_repo "$RT2" main
+mkdir -p "$RT2/tests/acceptance/Old_Task"; printf 'old\n' > "$RT2/tests/acceptance/Old_Task/test_old.sh"
+sleep 1
+flip Acc_Orch todo in_progress
+printf 'one1\n' > "$RT2/src/one.sh"; printf 'two\n' > "$RT2/src/two.sh"
+mkdir -p "$RT2/tests/acceptance/Acc_Folder"; printf 't\n' > "$RT2/tests/acceptance/Acc_Folder/test_a.sh"
+printf 'n\n' > "$RT2/notes.txt"
+run_ct "$RT2" --task-path "$V/02_Tasks/Proj/Acc_Orch.md" --source-persona Executioner --run-id run-t
+eq "$RC" 0 "T2 exit code (stderr: $(cat "$TMP/err"))"
+eq "$(git -C "$RT2" show --name-only --format= orch/run-t/Acc_Orch | sort | paste -sd, -)" "src/one.sh,src/two.sh,tests/acceptance/Acc_Folder/test_a.sh" "T2 commit files"
+UNTR="$(git -C "$RT2" ls-files --others --exclude-standard)"
+printf '%s\n' "$UNTR" | grep -qx 'notes.txt' || fail "T2 notes.txt untracked"
+printf '%s\n' "$UNTR" | grep -qx 'tests/acceptance/Old_Task/test_old.sh' || fail "T2 Old_Task untracked"
+
+# T3 fallback commit (no switch) carries the tests too
+mk_todo_task Acc_Fallback
+RT3="$TMP/t3"
+mk_overlap "$RT3"
+flip Acc_Fallback todo in_progress
+mkdir -p "$RT3/src"; printf 'two\n' > "$RT3/src/two.sh"
+mkdir -p "$RT3/tests/acceptance/Acc_Folder"; printf 't\n' > "$RT3/tests/acceptance/Acc_Folder/test_a.sh"
+run_ct "$RT3" --task-path "$V/02_Tasks/Proj/Acc_Fallback.md" --source-persona Executioner --run-id run-tf
+eq "$RC" 0 "T3 exit code (stderr: $(cat "$TMP/err"))"
+grep -qx 'NOTE: committed onto orch/run-tf/Acc_Fallback without switching (worktree has overlapping edits)' "$TMP/out" || fail "T3 NOTE ($(cat "$TMP/out"))"
+T3_FILES="$(git -C "$RT3" show --name-only --format= orch/run-tf/Acc_Fallback)"
+printf '%s\n' "$T3_FILES" | grep -qx 'tests/acceptance/Acc_Folder/test_a.sh' || fail "T3 test file in commit"
+printf '%s\n' "$T3_FILES" | grep -qx 'src/two.sh' || fail "T3 src/two.sh in commit"
+grep -qx 'COMMIT_TESTS=1' "$TMP/out" || fail "T3 COMMIT_TESTS"
+
+# T4 fail-safe: no stamp, nothing extra is committed and the output says why
+RT4="$TMP/t4"
+mk_repo "$RT4" main
+dirty_listed "$RT4"
+mkdir -p "$RT4/tests"; printf 'x\n' > "$RT4/tests/new_case.sh"
+run_ct "$RT4" "${CT[@]}"
+eq "$RC" 0 "T4 exit code (stderr: $(cat "$TMP/err"))"
+if git -C "$RT4" show --name-only --format= HEAD | grep -q 'new_case.sh'; then fail "T4 new_case.sh must not be committed"; fi
+grep -qx 'COMMIT_TESTS=0' "$TMP/out" || fail "T4 COMMIT_TESTS"
+grep -qx 'TESTS: none added (start instant unavailable: no in_progress_at in task frontmatter)' "$TMP/out" || fail "T4 TESTS line"
+git -C "$RT4" log -1 --format=%b | grep -qxF 'Acceptance tests: none added (start instant unavailable: no in_progress_at in task frontmatter).' || fail "T4 body line"
 
 # --- 11. Static: no network/integration/history-rewriting git use in the atom
 # The in-progress guard must name the rebase-merge git path; that literal is not a git verb.
