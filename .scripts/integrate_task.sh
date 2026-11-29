@@ -36,7 +36,7 @@
 #      no staging branch, staging checked out in another worktree,
 #      origin has no staging, local staging ahead of or diverged from origin/staging,
 #      squash adds no change to staging
-#   4  source_persona != Executioner or persona_check failed (E4)
+#   4  source_persona != Executioner or persona_check failed (E4), or a worker-class --caller-role (E4)
 #   5  transient: ls-remote, fetch or push failed; nothing local changed, safe to retry (E5)
 #
 # stdout contract (exit 0 only, pinned — callers parse these markers, in this order):
@@ -53,7 +53,7 @@ export GIT_TERMINAL_PROMPT=0
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") --task-path <path> --source-persona <name> [--allow-missing-branch]
+Usage: $(basename "$0") --task-path <path> --source-persona <name> [--allow-missing-branch] [--caller-role <role>]
 
 Required:
   --task-path <path>        Task .md file; its basename is the task slug
@@ -61,6 +61,7 @@ Required:
 
 Optional:
   --allow-missing-branch    No task branch is not an error: report skipped-no-branch
+  --caller-role <role>      Caller's kit role; a worker-class role is refused (E4)
 
 Run from inside the project's code repo.
 
@@ -75,6 +76,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 TASK_PATH=""
 SOURCE_PERSONA=""
 ALLOW_MISSING=0
+CALLER_ROLE=""
 TASK_NAME=""
 
 WORK="$(mktemp -d)"
@@ -119,6 +121,9 @@ while [[ $# -gt 0 ]]; do
       [[ $# -ge 2 ]] || die 3 E3 "--source-persona requires a value"
       SOURCE_PERSONA="$2"; shift 2 ;;
     --allow-missing-branch) ALLOW_MISSING=1; shift ;;
+    --caller-role)
+      [[ $# -ge 2 ]] || die 3 E3 "--caller-role requires a value"
+      CALLER_ROLE="$2"; shift 2 ;;
     -h|--help)              usage; exit 0 ;;
     *)                      die 3 E3 "unknown arg: $1" ;;
   esac
@@ -128,6 +133,13 @@ if [[ -n "$TASK_PATH" ]]; then
   TASK_NAME="$(basename "$TASK_PATH")"
   TASK_NAME="${TASK_NAME%.md}"
 fi
+
+# Worker-class callers must not run coordinator-only atoms.
+CALLER_ROLE_LC="$(printf '%s' "$CALLER_ROLE" | tr '[:upper:]' '[:lower:]')"
+case "$CALLER_ROLE_LC" in
+  builder|backend-builder|frontend-builder|researcher|story-writer)
+    die 4 E4 "integrate_task is coordinator-only; caller role '$CALLER_ROLE' is worker-class. Use the coordinator session." ;;
+esac
 
 if [[ -z "$TASK_PATH" || -z "$SOURCE_PERSONA" ]]; then
   die 3 E3 "missing required arg (--task-path and --source-persona are required)"

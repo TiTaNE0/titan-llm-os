@@ -14,7 +14,7 @@
 #   0  gateway ran (inner exit code reported on stdout via GATEWAY_EXIT=)
 #   1  task file, Verification Gateway section, or Test Command line missing (E1)
 #   3  allowlist or provenance refusal (E3; distinct reason on stderr)
-#   4  source_persona != Executioner or live persona != Executioner (E4)
+#   4  source_persona != Executioner or live persona != Executioner (E4), or a worker-class --caller-role (E4)
 #
 # stdout contract (exit 0 only, pinned — callers parse these markers):
 #   GATEWAY_CMD=<extracted command>
@@ -26,18 +26,19 @@ set -euo pipefail
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") --task-path <abs> --source-persona <name> [--orchestrator-mode]
+Usage: $(basename "$0") --task-path <abs> --source-persona <name> [--orchestrator-mode] [--caller-role <role>]
 
 Exit codes: 0 ran; 1 file/section/cmd missing (E1); 3 allowlist/provenance refusal (E3); 4 persona (E4)
 EOF
 }
 
-TASK_PATH=""; SOURCE_PERSONA=""; ORCH_MODE=0
+TASK_PATH=""; SOURCE_PERSONA=""; ORCH_MODE=0; CALLER_ROLE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --task-path)        TASK_PATH="$2";        shift 2 ;;
     --source-persona)   SOURCE_PERSONA="$2";   shift 2 ;;
     --orchestrator-mode) ORCH_MODE=1;          shift ;;
+    --caller-role)      CALLER_ROLE="$2";      shift 2 ;;
     -h|--help)          usage; exit 0 ;;
     *) echo "E3: unknown arg: $1" >&2; usage >&2; exit 3 ;;
   esac
@@ -166,6 +167,32 @@ if ! [[ "$TEST_CMD" =~ $ALLOWLIST ]]; then
   echo "E3: gateway command does not match allowlist; refused: $TEST_CMD" >&2
   emit_err E3; exit 3
 fi
+
+# --- Worker-class guard: the full gateway is coordinator-only ---
+# A worker may run the gateway only in skip mode: an env var named by the first
+# 20 lines of the gateway file (<NAME>SKIP<NAME>=1) is exported non-empty and not 0.
+CALLER_ROLE_LC="$(printf '%s' "$CALLER_ROLE" | tr '[:upper:]' '[:lower:]')"
+case "$CALLER_ROLE_LC" in
+  builder|backend-builder|frontend-builder|researcher|story-writer)
+    GW_FILE=""
+    for tok in $TEST_CMD; do
+      [[ "$tok" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] && continue
+      if [[ "$tok" == */* || "$tok" == *.sh || "$tok" == *.py ]]; then GW_FILE="$tok"; break; fi
+    done
+    [[ -n "$GW_FILE" && "$GW_FILE" != /* ]] && GW_FILE="$PWD/$GW_FILE"
+    SKIP_ON=0
+    if [[ -n "$GW_FILE" && -r "$GW_FILE" ]]; then
+      SKIP_NAMES="$(head -n 20 "$GW_FILE" | grep -oE '[A-Z][A-Z0-9_]*SKIP[A-Z0-9_]*=1' | sed 's/=1$//' | sort -u || true)"
+      for name in $SKIP_NAMES; do
+        val="${!name:-}"
+        if [[ -n "$val" && "$val" != "0" ]]; then SKIP_ON=1; fi
+      done
+    fi
+    if [[ "$SKIP_ON" -ne 1 ]]; then
+      echo "E4: run_gateway (full gateway) is coordinator-only; caller role '$CALLER_ROLE' is worker-class. Use the coordinator session, or run the gateway command in its skip mode." >&2
+      emit_err E4; exit 4
+    fi ;;
+esac
 
 # --- Provenance gate (orchestrator-mode only) ---
 if [[ "$ORCH_MODE" -eq 1 && "$PROV" != "human" ]]; then

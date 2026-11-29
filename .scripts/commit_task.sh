@@ -33,7 +33,7 @@
 #      invalid branch name,
 #      a branch blocks the new name (ref name conflict),
 #      staged paths outside the list
-#   4  source_persona != Executioner or live persona != Executioner (E4)
+#   4  source_persona != Executioner or live persona != Executioner (E4), or a worker-class --caller-role (E4)
 #
 # stdout contract (exit 0 only, pinned — callers parse these markers):
 #   COMMIT_BRANCH=<name|none>
@@ -68,7 +68,7 @@ export GIT_LITERAL_PATHSPECS=1
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") --task-path <path> --source-persona <name> [--run-id <id>]
+Usage: $(basename "$0") --task-path <path> --source-persona <name> [--run-id <id>] [--caller-role <role>]
 
 Required:
   --task-path <path>        Task .md file whose Spec lists the files touched
@@ -77,6 +77,7 @@ Required:
 Optional:
   --run-id <id>             Orchestrator mode: commit onto orch/<id>/<task-slug>; out-of-list
                             tracked changes are left dirty and reported (IGNORED)
+  --caller-role <role>      Caller's kit role; a worker-class role is refused (E4)
 
 Run from inside the project's code repo.
 
@@ -89,12 +90,14 @@ TASK_PATH=""
 SOURCE_PERSONA=""
 RUN_ID=""
 RUN_ID_SET=0
+CALLER_ROLE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --task-path)      TASK_PATH="$2"; shift 2 ;;
     --source-persona) SOURCE_PERSONA="$2"; shift 2 ;;
     --run-id)         RUN_ID="$2"; RUN_ID_SET=1; shift 2 ;;
+    --caller-role)    CALLER_ROLE="$2"; shift 2 ;;
     -h|--help)        usage; exit 0 ;;
     *)                echo "E3: unknown arg: $1" >&2; usage >&2; exit 3 ;;
   esac
@@ -124,6 +127,13 @@ die() {
   emit_err "$2"
   exit "$1"
 }
+
+# Worker-class callers must not run coordinator-only atoms.
+CALLER_ROLE_LC="$(printf '%s' "$CALLER_ROLE" | tr '[:upper:]' '[:lower:]')"
+case "$CALLER_ROLE_LC" in
+  builder|backend-builder|frontend-builder|researcher|story-writer)
+    die 4 E4 "commit_task is coordinator-only; caller role '$CALLER_ROLE' is worker-class. Use the coordinator session." ;;
+esac
 
 if [[ -z "$TASK_PATH" || -z "$SOURCE_PERSONA" ]]; then
   usage >&2

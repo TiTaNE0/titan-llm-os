@@ -16,18 +16,19 @@
 #   0  success
 #   1  missing required arg, source missing, dest parent dir missing, OR move failure (E1)
 #   2  destination already exists (E2)
-#   4  source_persona != Executioner OR live persona != Executioner (E4)
+#   4  source_persona != Executioner OR live persona != Executioner (E4), or a worker-class --caller-role (E4)
 
 set -euo pipefail
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") --source <abs> --dest <abs> --source-persona <name>
+Usage: $(basename "$0") --source <abs> --dest <abs> --source-persona <name> [--caller-role <role>]
 
 Required:
   --source <abs>             Absolute path to file being archived
   --dest <abs>               Absolute destination path (parent dir must already exist)
   --source-persona <name>    Caller-claimed persona (must be Executioner)
+  --caller-role <role>       Caller's kit role; a worker-class role is refused (E4)
 
 Exit codes:
   0  success
@@ -40,12 +41,14 @@ EOF
 SOURCE=""
 DEST=""
 SOURCE_PERSONA=""
+CALLER_ROLE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --source)         SOURCE="$2"; shift 2 ;;
     --dest)           DEST="$2"; shift 2 ;;
     --source-persona) SOURCE_PERSONA="$2"; shift 2 ;;
+    --caller-role)    CALLER_ROLE="$2"; shift 2 ;;
     -h|--help)        usage; exit 0 ;;
     *)                echo "Unknown arg: $1" >&2; usage >&2; exit 1 ;;
   esac
@@ -58,6 +61,13 @@ emit_err() {
   local end=$(($(date +%s) * 1000))
   "$SCRIPT_DIR/emit_telemetry.sh" archive_file error $((end - START_TS_MS)) "$1" "${SOURCE_PERSONA:-unknown}" 2>/dev/null || true
 }
+
+# Worker-class callers must not run coordinator-only atoms.
+CALLER_ROLE_LC="$(printf '%s' "$CALLER_ROLE" | tr '[:upper:]' '[:lower:]')"
+case "$CALLER_ROLE_LC" in
+  builder|backend-builder|frontend-builder|researcher|story-writer)
+    echo "E4: archive_file is coordinator-only; caller role '$CALLER_ROLE' is worker-class. Use the coordinator session." >&2; emit_err E4; exit 4 ;;
+esac
 
 if [[ -z "$SOURCE" || -z "$DEST" || -z "$SOURCE_PERSONA" ]]; then
   echo "E1: missing required arg" >&2; usage >&2; emit_err E1; exit 1

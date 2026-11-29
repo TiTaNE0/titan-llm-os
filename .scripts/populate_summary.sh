@@ -21,13 +21,13 @@
 #   0  success
 #   1  missing required arg, task/content file missing, OR mv failure (E1)
 #   3  COMPLETION SUMMARY header not found OR section already populated (E3)
-#   4  source_persona != Executioner OR live persona != Executioner (E4)
+#   4  source_persona != Executioner OR live persona != Executioner (E4), or a worker-class --caller-role (E4)
 
 set -euo pipefail
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") --task-path <abs> --source-persona <name> --content-file <abs> [--overwrite]
+Usage: $(basename "$0") --task-path <abs> --source-persona <name> --content-file <abs> [--overwrite] [--caller-role <role>]
 
 Required:
   --task-path <abs>          Absolute path to task .md
@@ -36,6 +36,7 @@ Required:
 
 Optional:
   --overwrite                Allow overwriting an already-populated section
+  --caller-role <role>       Caller's kit role; a worker-class role is refused (E4)
 
 Exit codes:
   0  success
@@ -49,6 +50,7 @@ TASK_PATH=""
 SOURCE_PERSONA=""
 CONTENT_FILE=""
 OVERWRITE=0
+CALLER_ROLE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -56,6 +58,7 @@ while [[ $# -gt 0 ]]; do
     --source-persona) SOURCE_PERSONA="$2"; shift 2 ;;
     --content-file)   CONTENT_FILE="$2"; shift 2 ;;
     --overwrite)      OVERWRITE=1; shift ;;
+    --caller-role)    CALLER_ROLE="$2"; shift 2 ;;
     -h|--help)        usage; exit 0 ;;
     *)                echo "Unknown arg: $1" >&2; usage >&2; exit 1 ;;
   esac
@@ -69,6 +72,13 @@ emit_err() {
   local end=$(($(date +%s) * 1000))
   "$SCRIPT_DIR/emit_telemetry.sh" populate_summary error $((end - START_TS_MS)) "$1" "${SOURCE_PERSONA:-unknown}" 2>/dev/null || true
 }
+
+# Worker-class callers must not run coordinator-only atoms.
+CALLER_ROLE_LC="$(printf '%s' "$CALLER_ROLE" | tr '[:upper:]' '[:lower:]')"
+case "$CALLER_ROLE_LC" in
+  builder|backend-builder|frontend-builder|researcher|story-writer)
+    echo "E4: populate_summary is coordinator-only; caller role '$CALLER_ROLE' is worker-class. Use the coordinator session." >&2; emit_err E4; exit 4 ;;
+esac
 
 if [[ -z "$TASK_PATH" || -z "$SOURCE_PERSONA" || -z "$CONTENT_FILE" ]]; then
   echo "E1: missing required arg" >&2; usage >&2; emit_err E1; exit 1

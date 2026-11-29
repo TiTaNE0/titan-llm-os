@@ -18,7 +18,7 @@
 #   0  success
 #   1  task_path missing OR mv failure (E1)
 #   3  current YAML status != from_status, OR invalid status enum, OR missing args (E3)
-#   4  source_persona != Executioner OR live persona != Executioner (E4)
+#   4  source_persona != Executioner OR live persona != Executioner (E4), or a worker-class --caller-role (E4)
 
 set -euo pipefail
 
@@ -26,13 +26,14 @@ ALLOWED_STATUSES="todo in_progress done blocked delegated"
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") --task-path <abs> --from-status <enum> --to-status <enum> --source-persona <name>
+Usage: $(basename "$0") --task-path <abs> --from-status <enum> --to-status <enum> --source-persona <name> [--caller-role <role>]
 
 Required:
   --task-path <abs>          Absolute path to task .md
   --from-status <enum>       Current YAML status (must match for transition to fire)
   --to-status <enum>         Target YAML status
   --source-persona <name>    Caller-claimed persona (must be Executioner)
+  --caller-role <role>       Caller's kit role; a worker-class role is refused (E4) (only for --to-status done)
 
 Allowed status values:
   $ALLOWED_STATUSES
@@ -49,6 +50,7 @@ TASK_PATH=""
 FROM_STATUS=""
 TO_STATUS=""
 SOURCE_PERSONA=""
+CALLER_ROLE=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -56,6 +58,7 @@ while [[ $# -gt 0 ]]; do
     --from-status)    FROM_STATUS="$2"; shift 2 ;;
     --to-status)      TO_STATUS="$2"; shift 2 ;;
     --source-persona) SOURCE_PERSONA="$2"; shift 2 ;;
+    --caller-role)    CALLER_ROLE="$2"; shift 2 ;;
     -h|--help)        usage; exit 0 ;;
     *)                echo "Unknown arg: $1" >&2; usage >&2; exit 3 ;;
   esac
@@ -68,6 +71,15 @@ emit_err() {
   local end=$(($(date +%s) * 1000))
   "$SCRIPT_DIR/emit_telemetry.sh" set_task_status error $((end - START_TS_MS)) "$1" "${SOURCE_PERSONA:-unknown}" 2>/dev/null || true
 }
+
+# Worker-class callers must not run coordinator-only atoms.
+if [[ "$TO_STATUS" == "done" ]]; then
+  CALLER_ROLE_LC="$(printf '%s' "$CALLER_ROLE" | tr '[:upper:]' '[:lower:]')"
+  case "$CALLER_ROLE_LC" in
+    builder|backend-builder|frontend-builder|researcher|story-writer)
+      echo "E4: set_task_status --to-status done is coordinator-only; caller role '$CALLER_ROLE' is worker-class. Use the coordinator session." >&2; emit_err E4; exit 4 ;;
+  esac
+fi
 
 if [[ -z "$TASK_PATH" || -z "$FROM_STATUS" || -z "$TO_STATUS" || -z "$SOURCE_PERSONA" ]]; then
   echo "E3: missing required arg" >&2; usage >&2; emit_err E3; exit 3
