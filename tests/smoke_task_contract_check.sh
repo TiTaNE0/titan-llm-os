@@ -15,6 +15,7 @@ mk() { # file  objective  dod  gateway
 project: [[P]]
 status: todo
 type: task
+epic: none
 ---
 # Task
 
