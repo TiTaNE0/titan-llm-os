@@ -31,6 +31,7 @@ mk_vault() {
       cp "$VAULT/.scripts/$s.sh" "$d/.scripts/"
     fi
   done
+  if [ "${2:-0}" != 1 ]; then cp "$VAULT/.scripts/lib_epic.sh" "$VAULT/.scripts/lib_git_flow.sh" "$d/.scripts/"; fi
   chmod +x "$d/.scripts/"*.sh
   printf '{\n  "persona": "Executioner",\n  "session_id": "acc",\n  "started_at": "2026-11-09T00:00:00Z",\n  "agent_surface": "test"\n}\n' > "$d/.session_state.json"
 }
@@ -49,7 +50,7 @@ mk_repo() {
 # write_task <path> <spec body file>: task in template shape whose Spec section holds the body.
 write_task() {
   {
-    printf -- '---\nproject: [[P]]\nstatus: in_progress\ntype: task\n---\n# Task: T\n\n'
+    printf -- '---\nproject: [[P]]\nepic: none\nstatus: in_progress\ntype: task\n---\n# Task: T\n\n'
     printf '## 📐 Spec\n> Populated by invoke_spec_writer.\n<!-- write_task_section section=spec -->\n\n'
     cat "$2"
     printf '\n## ✅ Validator Report\n<!-- write_task_section section=validator_report -->\n- [NEW] `late.txt` must not be parsed\n\n'

@@ -26,8 +26,8 @@ g log -1 --format=%B | grep -q '^Acceptance tests: none found (no untracked test
 # unavailable: body states why; orchestrator variant too
 mk_repo; mk_task NS; echo two > "$REPO/src/two.sh"
 ct "$REPO" --run-id run-q
-g log -1 --format=%B orch/run-q/NS | grep -q '^Acceptance tests: none added (start instant unavailable: no in_progress_at in task frontmatter)\.$' && pass "unavailable body" || fail "unavailable body"
-g log -1 --format=%B orch/run-q/NS | grep -q '^Orchestrator run: run-q' && pass "orchestrator line kept" || fail "orchestrator line kept"
+g log -1 --format=%B task/NS | grep -q '^Acceptance tests: none added (start instant unavailable: no in_progress_at in task frontmatter)\.$' && pass "unavailable body" || fail "unavailable body"
+g log -1 --format=%B task/NS | grep -q '^Orchestrator run: run-q' && pass "orchestrator line kept" || fail "orchestrator line kept"
 
 # no-op rerun
 ct "$REPO" --run-id run-q

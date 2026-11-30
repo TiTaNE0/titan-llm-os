@@ -13,8 +13,8 @@ eq "interactive: on task branch" "$(g symbolic-ref --short HEAD)" "task/Task_I"
 scenario Task_O; base="$(g rev-parse HEAD)"
 ct "$REPO" --run-id run-x
 eq "orchestrator exit 0" "$RC" 0
-eq "orchestrator: files in commit" "$(committed orch/run-x/Task_O)" "$WANT"
-eq "orchestrator: one commit on branch" "$(g rev-parse orch/run-x/Task_O~1)" "$base"
+eq "orchestrator: files in commit" "$(committed task/Task_O)" "$WANT"
+eq "orchestrator: one commit on branch" "$(g rev-parse task/Task_O~1)" "$base"
 
 # tests-only close: listed files clean
 mk_repo; mk_task Task_T; sleep 1; flip todo in_progress; sleep 1

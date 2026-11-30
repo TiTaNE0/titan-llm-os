@@ -16,8 +16,10 @@ finish() { [ "$FAILED" -eq 0 ] && { echo PASS; exit 0; }; echo FAILED >&2; exit 
 
 REAL_GIT="$(command -v git)"; REAL_JQ="$(command -v jq)"
 mkdir -p "$TMP/bin" "$TMP/fake"
+export GIT_CALLS="$TMP/git_calls.log"; : > "$GIT_CALLS"
 cat > "$TMP/bin/git" <<G
 #!/bin/bash
+printf '%s\\n' "\${1:-}" >> "\${GIT_CALLS:-/dev/null}"
 if [ -n "\${FAKE_GIT_FAIL:-}" ] && [ "\$1" = "\$FAKE_GIT_FAIL" ]; then echo "fatal: simulated \$1 failure" >&2; exit 128; fi
 exec "$REAL_GIT" "\$@"
 G
@@ -40,10 +42,10 @@ export PATH="$TMP/fake:$TMP/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 V="$TMP/vault"; S="$V/.scripts"
 mkdir -p "$S" "$V/04_Logs/Telemetry" "$V/02_Tasks/P"
-cp "$VAULT"/.scripts/{integrate_task,commit_task,lib_section,persona_check,emit_telemetry}.sh "$S/"
+cp "$VAULT"/.scripts/{integrate_task,commit_task,lib_section,lib_epic,lib_git_flow,persona_check,emit_telemetry}.sh "$S/"
 printf '{\n  "persona": "Executioner",\n  "session_id": "acc",\n  "started_at": "2026-11-09T00:00:00Z",\n  "agent_surface": "test"\n}\n' > "$V/.session_state.json"
 for t in T_One T_Two T_Three; do
-  printf -- '---\nproject: [[Acme]]\nstatus: in_progress\n---\n# Task: %s\n' "$t" > "$V/02_Tasks/P/$t.md"
+  printf -- '---\nproject: [[Acme]]\nepic: none\nstatus: in_progress\n---\n# Task: %s\n' "$t" > "$V/02_Tasks/P/$t.md"
 done
 
 # mk_repo <dir> <bare>: main + staging (stg.txt) both pushed; back on main.

@@ -7,6 +7,7 @@
 # Spec lists the files touched. Asserts: only listed files are committed, a
 # task/<slug> branch is created on the default branch, nothing is pushed, the
 # Orchestrator reports (not commits) out-of-list tracked changes, and the refusal paths.
+# Git flow B: every task lands as one squash commit on its integration branch.
 #
 # Runs against TEMP COPIES of the atom in an isolated temp vault; every git
 # repo lives under mktemp. Never touches the live vault or kit repos.
@@ -28,7 +29,7 @@ V="$TMP/vault"
 S="$V/.scripts"
 mkdir -p "$S" "$V/04_Logs/Telemetry" "$V/02_Tasks/Proj" "$TMP/outside"
 cp "${COMMIT_TASK_SRC:-$SCRIPTS/commit_task.sh}" "$S/commit_task.sh"
-cp "$SCRIPTS/lib_section.sh" "$SCRIPTS/persona_check.sh" "$SCRIPTS/emit_telemetry.sh" "$SCRIPTS/set_task_status.sh" "$S/"
+cp "$SCRIPTS/lib_section.sh" "$SCRIPTS/lib_epic.sh" "$SCRIPTS/lib_git_flow.sh" "$SCRIPTS/persona_check.sh" "$SCRIPTS/emit_telemetry.sh" "$SCRIPTS/set_task_status.sh" "$S/"
 chmod +x "$S/commit_task.sh"
 printf '{\n  "persona": "Executioner",\n  "session_id": "smoke",\n  "started_at": "2026-06-14T00:00:00Z",\n  "agent_surface": "test"\n}\n' > "$V/.session_state.json"
 
@@ -44,6 +45,7 @@ echo "outside" > "$TMP/outside/z.txt"
 cat > "$TASK" <<EOF
 ---
 project: [[Proj]]
+epic: none
 status: in_progress
 ---
 
@@ -77,7 +79,7 @@ Note: other text.
 EOF
 
 TASK_NOBLOCK="$V/02_Tasks/Proj/No_Block.md"
-printf -- '---\nproject: [[Proj]]\n---\n\n## 📐 Spec\n\n## Spec: No_Block\n\n### Summary\nnothing listed\n\n## Other\n' > "$TASK_NOBLOCK"
+printf -- '---\nproject: [[Proj]]\nepic: none\n---\n\n## 📐 Spec\n\n## Spec: No_Block\n\n### Summary\nnothing listed\n\n## Other\n' > "$TASK_NOBLOCK"
 
 # mk_repo <dir> <default-branch> [remote]  -> clean repo with a.txt c.txt d.txt sub/s.txt
 mk_repo() {
@@ -149,7 +151,7 @@ eq "$(git -C "$R2" symbolic-ref --short HEAD)" "task/Fix_Thing" "case2 branch"
 eq "$(git -C "$R2" rev-parse master)" "$MASTER_BEFORE" "case2 master unchanged"
 eq "$(git -C "$R2" rev-parse 'task/Fix_Thing~1')" "$MASTER_BEFORE" "case2 branched from master"
 
-# --- 3. non-default branch: commit stays on the current branch
+# --- 3. non-default branch at the default tip: cut from main, feature branch untouched
 R3="$TMP/r3"
 mk_repo "$R3" main
 git -C "$R3" switch -q -c feature/x
@@ -157,9 +159,9 @@ dirty_listed "$R3"
 HEAD3="$(git -C "$R3" rev-parse HEAD)"
 run_ct "$R3" "${CT[@]}"
 eq "$RC" 0 "case3 exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R3" symbolic-ref --short HEAD)" "feature/x" "case3 branch unchanged"
-eq "$(git -C "$R3" branch --list 'task/*' | wc -l | tr -d ' ')" 0 "case3 no task branch created"
-eq "$(git -C "$R3" rev-parse 'HEAD~1')" "$HEAD3" "case3 one new commit on feature/x"
+eq "$(git -C "$R3" symbolic-ref --short HEAD)" "task/Fix_Thing" "case3 task branch"
+eq "$(git -C "$R3" rev-parse feature/x)" "$HEAD3" "case3 feature branch unchanged"
+eq "$(git -C "$R3" rev-parse 'HEAD~1')" "$HEAD3" "case3 cut from main"
 eq "$(committed_files "$R3")" "a.txt,b.txt,c.txt" "case3 committed files"
 
 # --- 4. Orchestrator + out-of-list TRACKED change: not refused, left dirty, reported
@@ -169,68 +171,47 @@ dirty_listed "$R4"
 printf 'd1\n' > "$R4/d.txt"
 run_ct "$R4" "${CT[@]}" --run-id run-123
 eq "$RC" 0 "case4 exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R4" symbolic-ref --short HEAD)" "orch/run-123/Fix_Thing" "case4 orch branch created with d.txt dirty"
+eq "$(git -C "$R4" symbolic-ref --short HEAD)" "task/Fix_Thing" "case4 run id never names the branch"
+eq "$(git -C "$R4" for-each-ref refs/heads/orch | wc -l | tr -d ' ')" 0 "case4 no orch branch"
 eq "$(committed_files "$R4")" "a.txt,b.txt,c.txt" "case4 only the list committed"
 eq "$(git -C "$R4" diff --name-only)" "d.txt" "case4 d.txt still modified and unstaged"
 git -C "$R4" diff --cached --quiet || fail "case4 index not clean"
 grep -qx 'IGNORED: d.txt (out-of-list, not committed)' "$TMP/out" || fail "case4 IGNORED line ($(cat "$TMP/out"))"
-grep -qx 'COMMIT_BRANCH=orch/run-123/Fix_Thing' "$TMP/out" || fail "case4 COMMIT_BRANCH marker"
+grep -qx 'COMMIT_BRANCH=task/Fix_Thing' "$TMP/out" || fail "case4 COMMIT_BRANCH marker"
 grep -qx 'COMMIT_STAGED=3' "$TMP/out" || fail "case4 COMMIT_STAGED marker"
-eq "$(git -C "$R4" rev-parse 'HEAD~1')" "$(git -C "$R4" rev-parse main)" "case4 orch branch cut from main"
+eq "$(git -C "$R4" rev-parse 'HEAD~1')" "$(git -C "$R4" rev-parse main)" "case4 task branch cut from main"
+git -C "$R4" log -1 --format=%b | grep -qF 'Orchestrator run: run-123' || fail "case4 commit body run id"
 
-# --- 4b. Orchestrator: existing orch branch with a different tree; switch succeeds with others' edits dirty
+# --- 4b. A legacy orch/<run>/<slug> branch for this task plus listed dirty files: E3, nothing changed
 R4B="$TMP/r4b"
 mk_repo "$R4B" main
-printf 'x\n' > "$R4B/other file.txt"; git -C "$R4B" add -A; git -C "$R4B" commit -q -m other
 git -C "$R4B" switch -q -c orch/run-9/Fix_Thing
 printf 'c-orch\n' > "$R4B/c.txt"; git -C "$R4B" commit -q -am orch-work
 git -C "$R4B" switch -q main
-printf 'x1\n' > "$R4B/other file.txt"; printf 'd1\n' > "$R4B/d.txt"
 printf 'a1\n' > "$R4B/a.txt"
+SNAP4B="$(git -C "$R4B" for-each-ref --format='%(refname) %(objectname)'; git -C "$R4B" status --porcelain)"
 run_ct "$R4B" "${CT[@]}" --run-id run-9
-eq "$RC" 0 "case4b exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R4B" symbolic-ref --short HEAD)" "orch/run-9/Fix_Thing" "case4b switched to existing orch branch"
-eq "$(committed_files "$R4B")" "a.txt" "case4b listed dirty file committed alone"
-eq "$(cat "$R4B/c.txt")" "c-orch" "case4b worktree now holds the orch branch tree"
-grep -qx 'IGNORED: other file.txt (out-of-list, not committed)' "$TMP/out" || fail "case4b IGNORED path with spaces"
-grep -qx 'IGNORED: d.txt (out-of-list, not committed)' "$TMP/out" || fail "case4b IGNORED d.txt"
-eq "$(git -C "$R4B" diff --name-only | paste -sd, -)" "d.txt,other file.txt" "case4b others still dirty"
+eq "$RC" 3 "case4b exit code"
+grep -q '^E3: legacy run branch orch/run-9/Fix_Thing exists for this task' "$TMP/err" || fail "case4b message ($(cat "$TMP/err"))"
+eq "$(git -C "$R4B" for-each-ref --format='%(refname) %(objectname)'; git -C "$R4B" status --porcelain)" "$SNAP4B" "case4b nothing changed"
 
-# --- 4c. Existing orch branch whose switch would overwrite others' edits: commit without switching
-R4C="$TMP/r4c"
-mk_repo "$R4C" main
-git -C "$R4C" switch -q -c orch/run-9/Fix_Thing
-printf 'd-orch\n' > "$R4C/d.txt"; printf 'e-orch\n' > "$R4C/e.txt"; git -C "$R4C" add -A; git -C "$R4C" commit -q -m orch-work
-git -C "$R4C" switch -q main
-printf 'd-human\n' > "$R4C/d.txt"; printf 'e-human\n' > "$R4C/e.txt"
-printf 'a1\n' > "$R4C/a.txt"
-ORCH_BEFORE="$(git -C "$R4C" rev-parse orch/run-9/Fix_Thing)"
-run_ct "$R4C" "${CT[@]}" --run-id run-9
-eq "$RC" 0 "case4c exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R4C" symbolic-ref --short HEAD)" "main" "case4c HEAD stays on main"
-eq "$(git -C "$R4C" rev-parse 'orch/run-9/Fix_Thing~1')" "$ORCH_BEFORE" "case4c orch branch advanced by one commit"
-eq "$(git -C "$R4C" show --name-only --format= orch/run-9/Fix_Thing | paste -sd, -)" "a.txt" "case4c commit holds only the list"
-eq "$(git -C "$R4C" show orch/run-9/Fix_Thing:d.txt)" "d-orch" "case4c others' edits not committed"
-eq "$(cat "$R4C/d.txt")" "d-human" "case4c worktree edit intact"
-eq "$(cat "$R4C/a.txt")" "a1" "case4c listed file intact in worktree"
-grep -qx 'NOTE: committed onto orch/run-9/Fix_Thing without switching (worktree has overlapping edits)' "$TMP/out" || fail "case4c NOTE ($(cat "$TMP/out"))"
-grep -qx 'COMMIT_BRANCH=orch/run-9/Fix_Thing' "$TMP/out" || fail "case4c COMMIT_BRANCH"
-grep -qx 'COMMIT_STAGED=1' "$TMP/out" || fail "case4c COMMIT_STAGED"
-grep -qx 'IGNORED: d.txt (out-of-list, not committed)' "$TMP/out" || fail "case4c IGNORED d.txt"
-git -C "$R4C" log -1 --format=%b orch/run-9/Fix_Thing | grep -qF 'Orchestrator run: run-9' || fail "case4c commit body"
+# --- 4c. Same refusal for an interactive run
+run_ct "$R4B" "${CT[@]}"
+eq "$RC" 3 "case4c exit code"
+eq "$(git -C "$R4B" for-each-ref --format='%(refname) %(objectname)'; git -C "$R4B" status --porcelain)" "$SNAP4B" "case4c nothing changed"
 
-# --- 4d. Same fallback when an untracked file would be overwritten by the switch
+# --- 4d. Pre-existing own task/<slug> with a commit while HEAD is on main: base guard E3
 R4D="$TMP/r4d"
 mk_repo "$R4D" main
-git -C "$R4D" switch -q -c orch/run-9/Fix_Thing
-printf 'e-orch\n' > "$R4D/e.txt"; git -C "$R4D" add -A; git -C "$R4D" commit -q -m orch-work
+git -C "$R4D" switch -q -c task/Fix_Thing
+printf 'e-own\n' > "$R4D/e.txt"; git -C "$R4D" add -A; git -C "$R4D" commit -q -m own-work
 git -C "$R4D" switch -q main
-printf 'e-human\n' > "$R4D/e.txt"; printf 'a1\n' > "$R4D/a.txt"
-run_ct "$R4D" "${CT[@]}" --run-id run-9
-eq "$RC" 0 "case4d exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R4D" symbolic-ref --short HEAD)" "main" "case4d HEAD stays on main"
-eq "$(git -C "$R4D" show --name-only --format= orch/run-9/Fix_Thing | paste -sd, -)" "a.txt" "case4d commit holds only the list"
-eq "$(cat "$R4D/e.txt")" "e-human" "case4d untracked file intact"
+printf 'a1\n' > "$R4D/a.txt"
+SNAP4D="$(git -C "$R4D" for-each-ref --format='%(refname) %(objectname)'; git -C "$R4D" status --porcelain)"
+run_ct "$R4D" "${CT[@]}"
+eq "$RC" 3 "case4d exit code"
+grep -q 'not on the tip of its integration branch task/Fix_Thing' "$TMP/err" || fail "case4d message ($(cat "$TMP/err"))"
+eq "$(git -C "$R4D" for-each-ref --format='%(refname) %(objectname)'; git -C "$R4D" status --porcelain)" "$SNAP4D" "case4d nothing changed"
 
 # --- 4e. A hook that sweeps others' edits into the commit: reported, not hidden as IGNORED
 R4E="$TMP/r4e"
@@ -244,14 +225,14 @@ grep -qx 'WARN: swept into commit: d.txt' "$TMP/out" || fail "case4e swept warni
 if grep -q '^IGNORED: d.txt' "$TMP/out"; then fail "case4e swept file wrongly reported IGNORED"; fi
 grep -qx 'COMMIT_STAGED=2' "$TMP/out" || fail "case4e COMMIT_STAGED counts the real commit"
 
-# --- 5. Orchestrator + only UNTRACKED out-of-list: commits on orch/<run-id>/<slug>
+# --- 5. Orchestrator + only UNTRACKED out-of-list: commits on task/<slug>
 R5="$TMP/r5"
 mk_repo "$R5" main
 dirty_listed "$R5"
 printf 'junk\n' > "$R5/junk.txt"
 run_ct "$R5" "${CT[@]}" --run-id run-123
 eq "$RC" 0 "case5 exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R5" symbolic-ref --short HEAD)" "orch/run-123/Fix_Thing" "case5 branch"
+eq "$(git -C "$R5" symbolic-ref --short HEAD)" "task/Fix_Thing" "case5 branch"
 eq "$(committed_files "$R5")" "a.txt,b.txt,c.txt" "case5 committed files"
 git -C "$R5" log -1 --format=%b | grep -qF 'Orchestrator run: run-123' || fail "case5 commit body run id"
 [[ -f "$R5/junk.txt" ]] && git -C "$R5" ls-files --error-unmatch junk.txt >/dev/null 2>&1 && fail "case5 junk committed"
@@ -335,6 +316,7 @@ TASK_REG="$V/02_Tasks/Proj/Reg_Case.md"
 cat > "$TASK_REG" <<EOF
 ---
 project: [[Proj]]
+epic: none
 ---
 
 ## Spec: Reg_Case
@@ -452,6 +434,7 @@ TASK_OTHER="$V/02_Tasks/Proj/Other_Run.md"
 cat > "$TASK_OTHER" <<EOF
 ---
 project: [[Proj]]
+epic: none
 ---
 
 ## Spec: Other_Run
@@ -469,19 +452,43 @@ snap() {
   git -C "$1" status --porcelain
 }
 
-# --- crit 2a. Staging project (local staging), HEAD on main: task branch cut from staging
+# parents_of <repo> <ref>: parent shas of the commit, space separated
+parents_of() { git -C "$1" rev-list --parents -n 1 "$2" | cut -d' ' -f2-; }
+# assert_landed <repo> <integ> <parent> <label> [slug]: one single-parent squash with trailers, clean state
+assert_landed() {
+  local slug="${5:-Fix_Thing}"
+  eq "$(parents_of "$1" "$2")" "$3" "$4 single parent is the previous tip"
+  git -C "$1" log -1 --format=%B "$2" | grep -Eq '^Task-Commit: [0-9a-f]{40}$' || fail "$4 Task-Commit trailer"
+  git -C "$1" log -1 --format=%B "$2" | grep -qx "Task-Branch: task/$slug" || fail "$4 Task-Branch trailer"
+  eq "$(git -C "$1" symbolic-ref --short HEAD)" "$2" "$4 HEAD on the integration branch"
+  if git -C "$1" show-ref --verify --quiet "refs/heads/task/$slug"; then fail "$4 task branch not deleted"; fi
+  git -C "$1" diff --cached --quiet || fail "$4 index not clean"
+}
+# expect_guard <repo> <label> <ct args...>: E3 base guard, one stderr line, empty stdout, nothing changed
+expect_guard() {
+  local repo="$1" label="$2" before; shift 2
+  before="$(snap "$repo")"
+  run_ct "$repo" "$@"
+  eq "$RC" 3 "$label exit code (stderr: $(cat "$TMP/err"))"
+  eq "$(wc -l < "$TMP/err" | tr -d ' ')" 1 "$label one stderr line"
+  grep -q '^E3: work is not on the tip of its integration branch' "$TMP/err" || fail "$label base guard message ($(cat "$TMP/err"))"
+  grep -q 'git switch' "$TMP/err" || fail "$label names the remedy"
+  [[ ! -s "$TMP/out" ]] || fail "$label stdout must be empty"
+  eq "$(snap "$repo")" "$before" "$label nothing changed"
+}
+
+# --- crit 2a. Staging project (local staging), HEAD on main: refused; from staging: lands on staging
 R2A="$TMP/n_r2a"
 mk_staging "$R2A"
 STG2A="$(git -C "$R2A" rev-parse staging)"; MAIN2A="$(git -C "$R2A" rev-parse main)"
 dirty_listed "$R2A"
+expect_guard "$R2A" "crit2a from main" "${CT[@]}"
+git -C "$R2A" switch -q staging
 run_ct "$R2A" "${CT[@]}"
 eq "$RC" 0 "crit2a exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R2A" symbolic-ref --short HEAD)" "task/Fix_Thing" "crit2a HEAD on task branch"
-eq "$(git -C "$R2A" rev-parse 'task/Fix_Thing~1')" "$STG2A" "crit2a parent is the staging tip"
-[[ "$(git -C "$R2A" rev-parse 'task/Fix_Thing~1')" != "$MAIN2A" ]] || fail "crit2a parent must not be main"
-eq "$(git -C "$R2A" rev-parse staging)" "$STG2A" "crit2a staging unchanged"
+assert_landed "$R2A" staging "$STG2A" "crit2a"
 eq "$(git -C "$R2A" rev-parse main)" "$MAIN2A" "crit2a main unchanged"
-grep -qx 'COMMIT_BRANCH=task/Fix_Thing' "$TMP/out" || fail "crit2a COMMIT_BRANCH marker"
+grep -qx 'COMMIT_BRANCH=staging' "$TMP/out" || fail "crit2a COMMIT_BRANCH marker"
 eq "$(committed_files "$R2A")" "a.txt,b.txt,c.txt" "crit2a committed files"
 
 # --- crit 10a. Re-run in the crit-2a repo: no-op, nothing changes
@@ -493,21 +500,22 @@ grep -qx 'COMMIT_SHA=none' "$TMP/out" || fail "crit10a COMMIT_SHA none"
 grep -qx 'COMMIT_STAGED=0' "$TMP/out" || fail "crit10a COMMIT_STAGED 0"
 eq "$(snap "$R2A")" "$SNAP10A" "crit10a state unchanged"
 
-# --- crit 2b. Only origin/staging exists: cut from it, no tracking, no local staging, remote untouched
+# --- crit 2b. Only origin/staging exists: refused from main; from a no-track branch at it, local staging is created
 R2B="$TMP/n_r2b"; O2B="$TMP/n_o2b.git"
 mk_staging "$R2B" "$O2B"
 git -C "$R2B" branch -D staging -q
 STG2B="$(git -C "$R2B" rev-parse refs/remotes/origin/staging)"
 REMOTE2B="$(git -C "$R2B" ls-remote origin)"
 dirty_listed "$R2B"
+expect_guard "$R2B" "crit2b from main" "${CT[@]}"
+git -C "$R2B" switch -q --no-track -c nt refs/remotes/origin/staging
 run_ct "$R2B" "${CT[@]}"
 eq "$RC" 0 "crit2b exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R2B" symbolic-ref --short HEAD)" "task/Fix_Thing" "crit2b HEAD on task branch"
-eq "$(git -C "$R2B" rev-parse 'task/Fix_Thing~1')" "$STG2B" "crit2b parent is origin/staging tip"
-eq "$(git -C "$R2B" config --get branch.task/Fix_Thing.merge || true)" "" "crit2b no upstream merge config"
-eq "$(git -C "$R2B" config --get branch.task/Fix_Thing.remote || true)" "" "crit2b no upstream remote config"
-if git -C "$R2B" show-ref --verify --quiet refs/heads/staging; then fail "crit2b local staging created"; fi
+assert_landed "$R2B" staging "$STG2B" "crit2b"
+eq "$(git -C "$R2B" config --get branch.staging.remote || true)" "" "crit2b no upstream remote config"
+eq "$(git -C "$R2B" config --get branch.staging.merge || true)" "" "crit2b no upstream merge config"
 eq "$(git -C "$R2B" ls-remote origin)" "$REMOTE2B" "crit2b remote unchanged"
+grep -q '^NOTE: created staging from staging ' "$TMP/out" || fail "crit2b NOTE ($(cat "$TMP/out"))"
 
 # --- D1 precedence. Local staging ahead of origin/staging wins
 R2C="$TMP/n_r2c"; O2C="$TMP/n_o2c.git"
@@ -516,10 +524,14 @@ git -C "$R2C" switch -q staging
 printf 'more\n' > "$R2C/stg2.txt"; git -C "$R2C" add -A; git -C "$R2C" commit -q -m staging-ahead
 git -C "$R2C" switch -q main
 dirty_listed "$R2C"
+expect_guard "$R2C" "D1 precedence from main" "${CT[@]}"
+git -C "$R2C" switch -q staging
+LOCAL2C="$(git -C "$R2C" rev-parse staging)"
+[[ "$LOCAL2C" != "$(git -C "$R2C" rev-parse origin/staging)" ]] || fail "D1 precedence fixture"
 run_ct "$R2C" "${CT[@]}"
 eq "$RC" 0 "D1 precedence exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R2C" rev-parse 'task/Fix_Thing~1')" "$(git -C "$R2C" rev-parse staging)" "D1 precedence parent is local staging tip"
-[[ "$(git -C "$R2C" rev-parse staging)" != "$(git -C "$R2C" rev-parse origin/staging)" ]] || fail "D1 precedence fixture"
+assert_landed "$R2C" staging "$LOCAL2C" "D1 precedence"
+eq "$(git -C "$R2C" rev-parse origin/staging)" "$(git -C "$O2C" rev-parse staging)" "D1 precedence origin untouched"
 
 # --- D1 default branch not resolved in a staging project (main and master, no origin/HEAD)
 R2D="$TMP/n_r2d"
@@ -527,12 +539,14 @@ mk_staging "$R2D"
 git -C "$R2D" branch master main
 git -C "$R2D" switch -q master
 dirty_listed "$R2D"
+expect_guard "$R2D" "D1 default-not-resolved from master" "${CT[@]}"
+git -C "$R2D" switch -q staging
+STG2D="$(git -C "$R2D" rev-parse staging)"
 run_ct "$R2D" "${CT[@]}"
 eq "$RC" 0 "D1 default-not-resolved exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R2D" symbolic-ref --short HEAD)" "task/Fix_Thing" "D1 default-not-resolved branch"
-eq "$(git -C "$R2D" rev-parse 'task/Fix_Thing~1')" "$(git -C "$R2D" rev-parse staging)" "D1 default-not-resolved parent"
+assert_landed "$R2D" staging "$STG2D" "D1 default-not-resolved"
 
-# --- crit 3. HEAD on staging: commit lands on a task branch, staging does not move
+# --- crit 3. HEAD on staging lands directly
 R3S="$TMP/n_r3s"
 mk_staging "$R3S"
 git -C "$R3S" switch -q staging
@@ -540,55 +554,59 @@ STG3="$(git -C "$R3S" rev-parse staging)"
 dirty_listed "$R3S"
 run_ct "$R3S" "${CT[@]}"
 eq "$RC" 0 "crit3 exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R3S" symbolic-ref --short HEAD)" "task/Fix_Thing" "crit3 HEAD on task branch"
-eq "$(git -C "$R3S" rev-parse 'task/Fix_Thing~1')" "$STG3" "crit3 parent is the old staging tip"
-eq "$(git -C "$R3S" rev-parse staging)" "$STG3" "crit3 staging unchanged"
+assert_landed "$R3S" staging "$STG3" "crit3"
 
-# --- crit 4. HEAD on a feature branch in a staging project: cut from staging, not the feature
+# --- crit 4. HEAD on a feature branch in a staging project: refused; from staging it lands, feature untouched
 R4S="$TMP/n_r4s"
 mk_staging "$R4S"
 git -C "$R4S" switch -q -c feature/x
 printf 'd-feat\n' > "$R4S/d.txt"; git -C "$R4S" commit -q -am feat-work
 FEAT4="$(git -C "$R4S" rev-parse feature/x)"
 dirty_listed "$R4S"
+expect_guard "$R4S" "crit4 from feature" "${CT[@]}"
+git -C "$R4S" switch -q staging
+STG4="$(git -C "$R4S" rev-parse staging)"
 run_ct "$R4S" "${CT[@]}"
 eq "$RC" 0 "crit4 exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R4S" symbolic-ref --short HEAD)" "task/Fix_Thing" "crit4 HEAD on task branch"
-eq "$(git -C "$R4S" rev-parse 'task/Fix_Thing~1')" "$(git -C "$R4S" rev-parse staging)" "crit4 parent is the staging tip"
+assert_landed "$R4S" staging "$STG4" "crit4"
 eq "$(git -C "$R4S" rev-parse feature/x)" "$FEAT4" "crit4 feature branch unchanged"
 
-# --- crit 5. Non-staging feature branch stays put: covered by case 3 above
+# --- crit 5. Non-staging feature branch at the default tip: covered by case 3 above
 
-# --- crit 6. Non-staging: second task of the same run gets its own branch, stacked on HEAD
+# --- crit 6. Retired same-run stacking. No staging, a standalone task while HEAD is on task/Fix_Thing: refused
 dirty_one() { printf 'a2\n' > "$1/a.txt"; }
-dirty_one "$R4"
-run_ct "$R4" --task-path "$TASK_REG" --source-persona Executioner --run-id run-123
+expect_guard "$R4" "crit6 on task branch" --task-path "$TASK_OTHER" --source-persona Executioner --run-id run-123
+git -C "$R4" switch -q main
+run_ct "$R4" --task-path "$TASK_OTHER" --source-persona Executioner --run-id run-123
 eq "$RC" 0 "crit6 exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R4" symbolic-ref --short HEAD)" "orch/run-123/Reg_Case" "crit6 second task branch"
-eq "$(git -C "$R4" for-each-ref --format='%(refname)' refs/heads/orch/run-123/ | wc -l | tr -d ' ')" "2" "crit6 two branches for the run"
-eq "$(git -C "$R4" rev-parse 'orch/run-123/Reg_Case~1')" "$(git -C "$R4" rev-parse orch/run-123/Fix_Thing)" "crit6 stacked on first task branch"
+eq "$(git -C "$R4" symbolic-ref --short HEAD)" "task/Other_Run" "crit6 second task branch"
+eq "$(git -C "$R4" rev-parse 'task/Other_Run~1')" "$(git -C "$R4" rev-parse main)" "crit6 cut from main, not stacked"
+eq "$(git -C "$R4" for-each-ref refs/heads/orch | wc -l | tr -d ' ')" 0 "crit6 no orch branch"
 
 # --- crit 7. Ref-name conflicts: E3, one line, nothing mutated
+sed 's/^epic: none$/epic: [[Epic - Sandbox]]/' "$TASK" > "$V/02_Tasks/Proj/Fix_Thing_E.md"
+TASK_E="$V/02_Tasks/Proj/Fix_Thing_E.md"
 R7="$TMP/n_r7"
 mk_repo "$R7" main
-git -C "$R7" branch orch/run-7
+git -C "$R7" branch epic
 dirty_listed "$R7"
 SNAP7="$(snap "$R7")"
-run_ct "$R7" "${CT[@]}" --run-id run-7
+run_ct "$R7" --task-path "$TASK_E" --source-persona Executioner
 eq "$RC" 3 "crit7 exit code"
 eq "$(wc -l < "$TMP/err" | tr -d ' ')" "1" "crit7 one stderr line ($(cat "$TMP/err"))"
-grep -Eq '^E3:.*orch/run-7' "$TMP/err" || fail "crit7 stderr names the blocker ($(cat "$TMP/err"))"
+grep -Eq "^E3: branch 'epic' exists and blocks 'epic/sandbox'" "$TMP/err" || fail "crit7 stderr names the blocker ($(cat "$TMP/err"))"
 [[ ! -s "$TMP/out" ]] || fail "crit7 stdout must be empty"
 eq "$(snap "$R7")" "$SNAP7" "crit7 nothing mutated"
 
 R7B="$TMP/n_r7b"
 mk_repo "$R7B" main
-git -C "$R7B" branch orch/run-8/Fix_Thing/old
+git -C "$R7B" branch task/Fix_Thing/old
 dirty_listed "$R7B"
 SNAP7B="$(snap "$R7B")"
 run_ct "$R7B" "${CT[@]}" --run-id run-8
 eq "$RC" 3 "crit7 nested exit code"
-grep -Eq '^E3:.*orch/run-8/Fix_Thing/old' "$TMP/err" || fail "crit7 nested names the nested branch ($(cat "$TMP/err"))"
+eq "$(wc -l < "$TMP/err" | tr -d ' ')" "1" "crit7 nested one stderr line"
+grep -Eq '^E3:.*task/Fix_Thing/old' "$TMP/err" || fail "crit7 nested names the nested branch ($(cat "$TMP/err"))"
 eq "$(snap "$R7B")" "$SNAP7B" "crit7 nested nothing mutated"
 
 R7C="$TMP/n_r7c"
@@ -601,26 +619,26 @@ eq "$RC" 3 "crit7 task-prefix exit code"
 grep -Eq "^E3: branch 'task' exists" "$TMP/err" || fail "crit7 task-prefix names 'task' ($(cat "$TMP/err"))"
 eq "$(snap "$R7C")" "$SNAP7C" "crit7 task-prefix nothing mutated"
 
-# --- crit 8. Staging project, --run-id: per-task branch cut from staging, nothing pushed
+# --- crit 8. Staging project, --run-id: lands on staging, nothing pushed, run id never names a branch
 R8="$TMP/n_r8"; O8="$TMP/n_o8.git"
 mk_staging "$R8" "$O8"
 STG8="$(git -C "$R8" rev-parse staging)"
 REMOTE8="$(git -C "$R8" ls-remote origin)"
 dirty_listed "$R8"
+expect_guard "$R8" "crit8 from main" "${CT[@]}" --run-id run-s
+git -C "$R8" switch -q staging
 run_ct "$R8" "${CT[@]}" --run-id run-s
 eq "$RC" 0 "crit8 exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R8" symbolic-ref --short HEAD)" "orch/run-s/Fix_Thing" "crit8 branch"
-eq "$(git -C "$R8" rev-parse 'orch/run-s/Fix_Thing~1')" "$STG8" "crit8 parent is the staging tip"
-eq "$(git -C "$R8" rev-parse staging)" "$STG8" "crit8 staging unchanged"
+assert_landed "$R8" staging "$STG8" "crit8"
 eq "$(git -C "$R8" ls-remote origin)" "$REMOTE8" "crit8 remote unchanged"
+eq "$(git -C "$R8" for-each-ref refs/heads/orch | wc -l | tr -d ' ')" 0 "crit8 no orch branch"
 
-# --- amendment 5. Same run again: stacked on HEAD, not cut from staging
+# --- amendment 5. Same run again: lands on the previous squash
+STG8B="$(git -C "$R8" rev-parse staging)"
 dirty_one "$R8"
 run_ct "$R8" --task-path "$TASK_REG" --source-persona Executioner --run-id run-s
 eq "$RC" 0 "stack exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R8" symbolic-ref --short HEAD)" "orch/run-s/Reg_Case" "stack branch"
-eq "$(git -C "$R8" rev-parse 'orch/run-s/Reg_Case~1')" "$(git -C "$R8" rev-parse orch/run-s/Fix_Thing)" "stack parent is the first task tip"
-eq "$(git -C "$R8" rev-parse staging)" "$STG8" "stack staging unchanged"
+assert_landed "$R8" staging "$STG8B" "stack" Reg_Case
 
 # --- crit 10b. Orchestrator re-run with nothing dirty: no-op, no branch created
 SNAP10B="$(snap "$R8")"
@@ -628,17 +646,16 @@ run_ct "$R8" "${CT[@]}" --run-id run-s2
 eq "$RC" 0 "crit10b exit code"
 grep -qx 'COMMIT_BRANCH=none' "$TMP/out" || fail "crit10b COMMIT_BRANCH none"
 grep -qx 'COMMIT_STAGED=0' "$TMP/out" || fail "crit10b COMMIT_STAGED 0"
-eq "$(git -C "$R8" for-each-ref refs/heads/orch/run-s2/ | wc -l | tr -d ' ')" "0" "crit10b no run-s2 branch"
 eq "$(snap "$R8")" "$SNAP10B" "crit10b state unchanged"
 
-# --- amendment 5 guard. A shorter run id must not stack on a longer run's branch
+# --- amendment 5 guard. A different run id lands on the same branch, on top of the previous squash
+STG8C="$(git -C "$R8" rev-parse staging)"
 printf 'd2\n' > "$R8/d.txt"
 run_ct "$R8" --task-path "$TASK_OTHER" --source-persona Executioner --run-id run
 eq "$RC" 0 "cross-run exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R8" symbolic-ref --short HEAD)" "orch/run/Other_Run" "cross-run branch"
-eq "$(git -C "$R8" rev-parse 'orch/run/Other_Run~1')" "$STG8" "cross-run parent is the staging tip"
+assert_landed "$R8" staging "$STG8C" "cross-run" Other_Run
 
-# --- D1 fallback from staging: others' edits block the switch; commit built without switching
+# --- D1 fallback retired: others' edits no longer produce a no-switch commit; both callers get the base guard
 mk_overlap() { # mk_overlap <dir>: staging also changes d.txt; main has d.txt (out-of-list) and a.txt dirty
   mk_repo "$1" main
   git -C "$1" switch -q -c staging
@@ -649,27 +666,21 @@ mk_overlap() { # mk_overlap <dir>: staging also changes d.txt; main has d.txt (o
 }
 R9="$TMP/n_r9"
 mk_overlap "$R9"
-run_ct "$R9" "${CT[@]}" --run-id run-f
-eq "$RC" 0 "fallback exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$R9" symbolic-ref --short HEAD)" "main" "fallback HEAD stays on main"
-eq "$(git -C "$R9" rev-parse 'orch/run-f/Fix_Thing~1')" "$(git -C "$R9" rev-parse staging)" "fallback parent is the staging tip"
-grep -qx 'NOTE: committed onto orch/run-f/Fix_Thing without switching (worktree has overlapping edits)' "$TMP/out" || fail "fallback NOTE ($(cat "$TMP/out"))"
+expect_guard "$R9" "fallback orchestrator" "${CT[@]}" --run-id run-f
 eq "$(cat "$R9/d.txt")" "d-human" "fallback worktree d.txt intact"
-eq "$(git -C "$R9" show --name-only --format= orch/run-f/Fix_Thing | paste -sd, -)" "a.txt" "fallback commit holds only the list"
-eq "$(git -C "$R9" show orch/run-f/Fix_Thing:d.txt)" "d-stg" "fallback branch keeps the staging d.txt"
+eq "$(cat "$R9/a.txt")" "a1" "fallback worktree a.txt intact"
 
 R9B="$TMP/n_r9b"
 mk_overlap "$R9B"
-run_ct "$R9B" "${CT[@]}"
-eq "$RC" 2 "fallback interactive exit code"
-eq "$(grep -c '^E2:' "$TMP/err")" "1" "fallback interactive one E2 line ($(cat "$TMP/err"))"
-if git -C "$R9B" show-ref --verify --quiet refs/heads/task/Fix_Thing; then fail "fallback interactive created a task branch"; fi
+expect_guard "$R9B" "fallback interactive" "${CT[@]}"
+eq "$(cat "$R9B/d.txt")" "d-human" "fallback interactive worktree d.txt intact"
 
 # --- Acceptance tests ride along (in_progress_at stamp + test tree)
 mk_todo_task() { # mk_todo_task <Name>: status todo, no stamp, spec lists src/one.sh (EDIT) + src/two.sh (NEW)
   cat > "$V/02_Tasks/Proj/$1.md" <<EOF
 ---
 project: [[Proj]]
+epic: none
 status: todo
 ---
 
@@ -758,24 +769,25 @@ mkdir -p "$RT2/tests/acceptance/Acc_Folder"; printf 't\n' > "$RT2/tests/acceptan
 printf 'n\n' > "$RT2/notes.txt"
 run_ct "$RT2" --task-path "$V/02_Tasks/Proj/Acc_Orch.md" --source-persona Executioner --run-id run-t
 eq "$RC" 0 "T2 exit code (stderr: $(cat "$TMP/err"))"
-eq "$(git -C "$RT2" show --name-only --format= orch/run-t/Acc_Orch | sort | paste -sd, -)" "src/one.sh,src/two.sh,tests/acceptance/Acc_Folder/test_a.sh" "T2 commit files"
+eq "$(git -C "$RT2" show --name-only --format= task/Acc_Orch | sort | paste -sd, -)" "src/one.sh,src/two.sh,tests/acceptance/Acc_Folder/test_a.sh" "T2 commit files"
 UNTR="$(git -C "$RT2" ls-files --others --exclude-standard)"
 printf '%s\n' "$UNTR" | grep -qx 'notes.txt' || fail "T2 notes.txt untracked"
 printf '%s\n' "$UNTR" | grep -qx 'tests/acceptance/Old_Task/test_old.sh' || fail "T2 Old_Task untracked"
 
-# T3 fallback commit (no switch) carries the tests too
-mk_todo_task Acc_Fallback
+# T3 ride-along close in a staging repo, HEAD on staging: the test file lands in the squash on staging
+mk_todo_task Acc_Staging
 RT3="$TMP/t3"
-mk_overlap "$RT3"
-flip Acc_Fallback todo in_progress
+mk_staging "$RT3"
+git -C "$RT3" switch -q staging
+flip Acc_Staging todo in_progress
 mkdir -p "$RT3/src"; printf 'two\n' > "$RT3/src/two.sh"
 mkdir -p "$RT3/tests/acceptance/Acc_Folder"; printf 't\n' > "$RT3/tests/acceptance/Acc_Folder/test_a.sh"
-run_ct "$RT3" --task-path "$V/02_Tasks/Proj/Acc_Fallback.md" --source-persona Executioner --run-id run-tf
+run_ct "$RT3" --task-path "$V/02_Tasks/Proj/Acc_Staging.md" --source-persona Executioner --run-id run-tf
 eq "$RC" 0 "T3 exit code (stderr: $(cat "$TMP/err"))"
-grep -qx 'NOTE: committed onto orch/run-tf/Acc_Fallback without switching (worktree has overlapping edits)' "$TMP/out" || fail "T3 NOTE ($(cat "$TMP/out"))"
-T3_FILES="$(git -C "$RT3" show --name-only --format= orch/run-tf/Acc_Fallback)"
-printf '%s\n' "$T3_FILES" | grep -qx 'tests/acceptance/Acc_Folder/test_a.sh' || fail "T3 test file in commit"
-printf '%s\n' "$T3_FILES" | grep -qx 'src/two.sh' || fail "T3 src/two.sh in commit"
+eq "$(git -C "$RT3" symbolic-ref --short HEAD)" "staging" "T3 HEAD on staging"
+T3_FILES="$(git -C "$RT3" show --name-only --format= staging)"
+printf '%s\n' "$T3_FILES" | grep -qx 'tests/acceptance/Acc_Folder/test_a.sh' || fail "T3 test file in landed commit"
+printf '%s\n' "$T3_FILES" | grep -qx 'src/two.sh' || fail "T3 src/two.sh in landed commit"
 grep -qx 'COMMIT_TESTS=1' "$TMP/out" || fail "T3 COMMIT_TESTS"
 
 # T4 fail-safe: no stamp, nothing extra is committed and the output says why
@@ -792,8 +804,9 @@ git -C "$RT4" log -1 --format=%b | grep -qxF 'Acceptance tests: none added (star
 
 # --- 11. Static: no network/integration/history-rewriting git use in the atom
 # The in-progress guard must name the rebase-merge git path; that literal is not a git verb.
-CODE="$(grep -v '^[[:space:]]*#' "$SCRIPTS/commit_task.sh" | sed 's/rebase-merge//g')"
-if printf '%s\n' "$CODE" | grep -Ew 'push|merge|stash|reset'; then fail "case11 forbidden git verb in commit_task.sh"; fi
+CODE="$(grep -hv '^[[:space:]]*#' "$SCRIPTS/commit_task.sh" "$SCRIPTS/lib_git_flow.sh" | sed -e 's/rebase-merge//g' -e 's/merge-base//g')"
+if printf '%s\n' "$CODE" | grep -Ew 'push|stash|reset|fetch'; then fail "case11 forbidden git verb in commit_task.sh or lib_git_flow.sh"; fi
+if printf '%s\n' "$CODE" | grep -F 'git merge '; then fail "case11 git merge porcelain in commit_task.sh or lib_git_flow.sh"; fi
 if printf '%s\n' "$CODE" | grep -F -e '--no-verify' -e 'add -A "'; then fail "case11 forbidden git flag in commit_task.sh"; fi
 
 echo "SMOKE: OK"

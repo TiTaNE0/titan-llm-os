@@ -66,7 +66,7 @@ EOF
 
 mk_task() { # <path> [run_id]
   {
-    printf -- '---\nproject: [[Proj]]\nstatus: in_progress\nin_progress_at: 2026-11-29T00:00:00Z\ngateway_provenance: human\n'
+    printf -- '---\nproject: [[Proj]]\nepic: none\nstatus: in_progress\nin_progress_at: 2026-11-29T00:00:00Z\ngateway_provenance: human\n'
     [ -n "${2:-}" ] && printf 'orchestrator_run_id: %s\n' "$2"
     printf -- '---\n\n# Task: WRB Replay\n\n## 🧪 Verification Gateway\n- **Test Command:** `bash tests/fixture_gate.sh`\n\n'
     printf '## 📐 Spec\n\n## Spec: WRB Replay\n\n### Files touched\n- [EDIT] `src/app.txt`\n\n'
@@ -203,12 +203,12 @@ atom_call commit_task -
 eq "close: commit_task exit 0" "$RC" "0"
 SHA="$(printf '%s\n' "$OUT" | sed -n 's/^COMMIT_SHA=//p')"
 [ -n "$SHA" ] && [ "$SHA" != none ] && pass "close: commit sha recorded" || fail "close: commit sha is '$SHA'"
-printf '%s\n' "$OUT" | grep -qxF "COMMIT_BRANCH=task/$FIXTURE_SLUG" && pass "close: branch task/$FIXTURE_SLUG" || fail "close: wrong branch ($OUT)"
+printf '%s\n' "$OUT" | grep -qxF "COMMIT_BRANCH=staging" && pass "close: lands on staging" || fail "close: wrong branch ($OUT)"
 atom_call integrate_task -
 eq "close: integrate_task exit 0" "$RC" "0"
-printf '%s\n' "$OUT" | grep -qxF 'INTEGRATE_STATE=integrated' && pass "close: integrated" || fail "close: not integrated ($OUT)"
+printf '%s\n' "$OUT" | grep -qxF 'INTEGRATE_STATE=already-integrated' && pass "close: already integrated by commit_task" || fail "close: integrate state ($OUT)"
 printf '%s\n' "$OUT" | grep -qxF 'RELEASE_PR=skipped' && pass "close: RELEASE_PR=skipped" || fail "close: RELEASE_PR ($OUT)"
-[ "$(git --git-dir="$SB_ORIGIN" rev-parse refs/heads/staging)" != "$OLD_STG" ] && pass "close: origin staging advanced" || fail "close: origin staging unchanged"
+[ "$(git --git-dir="$SB_ORIGIN" rev-parse refs/heads/staging)" = "$OLD_STG" ] && pass "close: origin staging unchanged (nothing pushed)" || fail "close: origin staging advanced"
 atom_call populate_summary -
 eq "close: populate_summary exit 0" "$RC" "0"
 atom_call set_task_status -
@@ -245,7 +245,7 @@ mk_sandbox orch "$REPO_ROOT/.scripts" "$RUN_ID"
 printf '# summary\n' > "$SB_MARK/content.md"
 atom_call run_gateway - --orchestrator-mode; eq "orch: run_gateway exit 0" "$RC" "0"
 atom_call commit_task - --run-id "$RUN_ID"; eq "orch: commit_task exit 0" "$RC" "0"
-printf '%s\n' "$OUT" | grep -qxF "COMMIT_BRANCH=orch/$RUN_ID/$FIXTURE_SLUG" && pass "orch: branch orch/$RUN_ID/$FIXTURE_SLUG" || fail "orch: wrong branch ($OUT)"
+printf '%s\n' "$OUT" | grep -qxF "COMMIT_BRANCH=staging" && pass "orch: lands on staging" || fail "orch: wrong branch ($OUT)"
 atom_call populate_summary -; eq "orch: populate_summary exit 0" "$RC" "0"
 atom_call set_task_status -; eq "orch: set_task_status done exit 0" "$RC" "0"
 atom_call archive_file -; eq "orch: archive_file exit 0" "$RC" "0"

@@ -26,7 +26,7 @@ setup_vault() { # <dir> green|red
   mkdir -p "$d/.scripts" "$d/04_Logs/Telemetry"
   printf '{\n  "persona": "Executioner",\n  "session_id": "smoke",\n  "started_at": "2026-06-17T00:00:00Z",\n  "agent_surface": "test"\n}\n' > "$d/.session_state.json"
   if [[ "$mode" == green ]]; then
-    for s in $TARGETS commit_task lib_section persona_check emit_telemetry; do
+    for s in $TARGETS commit_task lib_section lib_epic lib_git_flow persona_check emit_telemetry; do
       cp "$REPO_ROOT/.scripts/$s.sh" "$d/.scripts/"
     done
   elif [[ "$mode" == fred ]]; then
@@ -360,6 +360,9 @@ case_ct_fence_backtick() {
   local d="$1"
   mk_ct_repo "$d/repo"
   cat > "$d/T.md" <<'T_EOF'
+---
+epic: none
+---
 # Task
 
 ## 📐 Spec
@@ -388,6 +391,9 @@ case_ct_fence_tilde_long() {
   local d="$1"
   mk_ct_repo "$d/repo"
   cat > "$d/T.md" <<'T_EOF'
+---
+epic: none
+---
 # Task
 
 ## 📐 Spec
@@ -566,6 +572,9 @@ case_ct_closed_fence_quotes_agent_heading() {
   local d="$1"
   mk_ct_repo "$d/repo"
   cat > "$d/T.md" <<'T_EOF'
+---
+epic: none
+---
 # Task
 
 ## 📐 Spec
@@ -594,6 +603,9 @@ case_ct_closed_fence_quotes_earlier_template() {
   local d="$1"
   mk_ct_repo "$d/repo"
   cat > "$d/T.md" <<'T_EOF'
+---
+epic: none
+---
 # Task
 
 ## 📐 Spec

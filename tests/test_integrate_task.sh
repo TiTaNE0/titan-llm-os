@@ -2,9 +2,11 @@
 # test_integrate_task.sh
 #
 # Gateway tests for .scripts/integrate_task.sh (PRD Staging_Integration_PRD crit 11-34,
-# plus crit 42 at atom level). Self-contained and network-free: temp repos, local bare
-# origins and a fake gh on an isolated PATH. Never reaches GitHub. No skip env: it is
-# fast and needs only git >= 2.38 and jq. Green means exit 0, no FAIL: line, last line SMOKE: OK.
+# plus crit 42 at atom level), updated for Git flow B: the atom is local-only and
+# idempotent (no push, fetch, ls-remote, gh or Release PR). Self-contained and
+# network-free: temp repos, local bare origins and a fake gh on an isolated PATH that
+# must never be called. No skip env: it is fast and needs only git and jq.
+# Green means exit 0, no FAIL: line, last line SMOKE: OK.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
@@ -24,14 +26,11 @@ pass() { echo "ok: $1"; }
 REAL_GIT="$(command -v git)"
 REAL_JQ="$(command -v jq || true)"
 [[ -n "$REAL_JQ" ]] || fail "jq is required"
-GV="$("$REAL_GIT" version | awk '{ print $3 }')"
-GMAJ="${GV%%.*}"; GREST="${GV#*.}"; GMIN="${GREST%%.*}"
-if [[ "$GMAJ" -lt 2 || ( "$GMAJ" -eq 2 && "$GMIN" -lt 38 ) ]]; then fail "git >= 2.38 required (found $GV)"; fi
 
 V="$TMP/vault"
 S="$V/.scripts"
 mkdir -p "$S" "$V/04_Logs/Telemetry" "$V/02_Tasks/Proj" "$TMP/bin" "$TMP/fake"
-for f in integrate_task.sh commit_task.sh lib_section.sh persona_check.sh emit_telemetry.sh panel_guard.sh; do
+for f in integrate_task.sh commit_task.sh lib_section.sh lib_epic.sh lib_git_flow.sh persona_check.sh emit_telemetry.sh panel_guard.sh; do
   cp "$SCRIPTS/$f" "$S/"
 done
 write_persona() {
@@ -39,8 +38,11 @@ write_persona() {
 }
 write_persona Executioner
 
+export GIT_CALLS="$TMP/git_calls.log"
+: > "$GIT_CALLS"
 cat > "$TMP/bin/git" <<EOF
 #!/bin/bash
+printf '%s\\n' "\${1:-}" >> "\${GIT_CALLS:-/dev/null}"
 if [ -n "\${FAKE_GIT_FAIL:-}" ] && [ "\${1:-}" = "\$FAKE_GIT_FAIL" ]; then
   echo "fatal: simulated \$1 failure" >&2
   exit 128
@@ -88,7 +90,7 @@ run_it() { # run_it <repo> <args...> ; sets RC, $TMP/out, $TMP/err
 }
 TP() { printf '%s' "$V/02_Tasks/Proj/$1.md"; }
 run_ok() { run_it "$1" --task-path "$(TP "$2")" --source-persona Executioner "${@:3}"; }
-has()     { grep -qxF -- "$1" "$TMP/out" || fail "stdout lacks line '$1' ($(tr '\n' '|' < "$TMP/out"))"; }
+has()     { grep -qxF -- "$1" "$TMP/out" || fail "stdout lacks line '$1' ($(tr '\n' '|' < "$TMP/out"); stderr: $(cat "$TMP/err"))"; }
 err_has() { grep -qF -- "$1" "$TMP/err" || fail "stderr lacks '$1' ($(cat "$TMP/err"))"; }
 log_has() { grep -qF -- "$1" "$GH_LOG" || fail "gh log lacks '$1' ($(cat "$GH_LOG"))"; }
 one_err() { # one_err <rc> <label>
@@ -104,7 +106,7 @@ ok0() { eq "$RC" "0" "$1: exit code ($(cat "$TMP/err"))"; }
 
 for t in Task_A Task_B Task_C Task_X; do
   f="a.txt"; [[ "$t" == "Task_B" ]] && f="b.txt"; [[ "$t" == "Task_X" ]] && f="new.txt"
-  printf -- '---\nproject: [[Proj]]\nstatus: in_progress\n---\n\n# Task: %s\n\n## Spec: %s\n\n### Files touched\n- [EDIT] `%s`\n' "$t" "$t" "$f" > "$V/02_Tasks/Proj/$t.md"
+  printf -- '---\nproject: [[Proj]]\nepic: none\nstatus: in_progress\n---\n\n# Task: %s\n\n## Spec: %s\n\n### Files touched\n- [EDIT] `%s`\n' "$t" "$t" "$f" > "$V/02_Tasks/Proj/$t.md"
 done
 
 ident() { git -C "$1" config user.name Test; git -C "$1" config user.email test@example.com; }
@@ -155,10 +157,11 @@ snap() { # <repo> <origin>
 }
 ostg() { git --git-dir="$O" rev-parse refs/heads/staging; }
 
-# --- crit 11-13 ---------------------------------------------------------------
+# --- crit 11-13 (local land of a leftover task branch, HEAD on it) ----------------
 setup c11
 mk_task_branch "$D" task/Task_A a.txt 'l1\nA1\nl3\n' 2
 OLD="$(git -C "$D" rev-parse staging)"; TIP_A="$(git -C "$D" rev-parse task/Task_A)"
+ORIGIN_STG="$(ostg)"
 run_ok "$D" Task_A
 ok0 "crit 11"
 eq "$(git -C "$D" rev-list --count "$OLD..staging")" "1" "crit 11: one new commit"
@@ -176,86 +179,72 @@ grep -qxF "Task-Commit: $TIP_A" <<< "$TRL" || fail "crit 12: Task-Commit trailer
 pass "crit 12"
 
 NEW="$(git -C "$D" rev-parse staging)"
-eq "$NEW" "$(ostg)" "crit 13: origin staging = local"
-eq "$NEW" "$(git -C "$D" rev-parse refs/remotes/origin/staging)" "crit 13: tracking ref"
+eq "$(ostg)" "$ORIGIN_STG" "crit 13: origin staging unchanged (nothing pushed)"
+eq "$(git -C "$D" rev-parse refs/remotes/origin/staging)" "$ORIGIN_STG" "crit 13: tracking ref unchanged"
 git -C "$D" rev-parse -q --verify refs/heads/task/Task_A >/dev/null 2>&1 && fail "crit 13: task branch not deleted"
 eq "$(git -C "$D" symbolic-ref --short HEAD)" "staging" "crit 13: HEAD on staging"
 has "INTEGRATE_STATE=integrated"; has "INTEGRATE_TASK_BRANCH=task/Task_A"
 has "INTEGRATE_SHA=$(git -C "$D" rev-parse --short staging)"
 eq "$(head -n 1 "$TMP/out" | cut -c1-14)" "INTEGRATE_SHA=" "crit 13: marker order (first)"
 eq "$(sed -n 2p "$TMP/out")" "INTEGRATE_STATE=integrated" "crit 13: marker order (second)"
-eq "$(sed -n 4p "$TMP/out")" "RELEASE_PR=created" "crit 13: marker order (fourth)"
+eq "$(sed -n 3p "$TMP/out")" "INTEGRATE_TASK_BRANCH=task/Task_A" "crit 13: marker order (third)"
+eq "$(sed -n 4p "$TMP/out")" "RELEASE_PR=skipped" "crit 13: marker order (fourth)"
+has "WARN: nothing pushed (local integration only; publication is a separate command)"
 pass "crit 13"
 
-# --- crit 14 (revert) and crit 30 (release PR body, two tasks) ----------------
+# --- crit 14 (revert in a copy of the local repo) ---------------------------------
 A_SHA="$NEW"
 mk_task_branch "$D" task/Task_B b.txt 'b-new\n'
-FAKE_GH_PR= run_ok "$D" Task_B
+run_ok "$D" Task_B
 ok0 "crit 14 integrate B"
-mk_clone "$O" "$TMP/c14clone"
-git -C "$TMP/c14clone" revert --no-edit "$A_SHA" >/dev/null 2>&1 || fail "crit 14: revert of A needs no -m / conflicts"
-eq "$(git -C "$TMP/c14clone" diff --name-only HEAD~1 HEAD)" "a.txt" "crit 14: revert touches only a.txt"
-eq "$(cat "$TMP/c14clone/a.txt")" "$(printf 'l1\nl2\nl3')" "crit 14: a.txt back to pre-A"
-eq "$(cat "$TMP/c14clone/b.txt")" "b-new" "crit 14: b.txt keeps B"
+cp -R "$D" "$TMP/c14copy"
+git -C "$TMP/c14copy" revert --no-edit "$A_SHA" >/dev/null 2>&1 || fail "crit 14: revert of A needs no -m / conflicts"
+eq "$(git -C "$TMP/c14copy" diff --name-only HEAD~1 HEAD)" "a.txt" "crit 14: revert touches only a.txt"
+eq "$(cat "$TMP/c14copy/a.txt")" "$(printf 'l1\nl2\nl3')" "crit 14: a.txt back to pre-A"
+eq "$(cat "$TMP/c14copy/b.txt")" "b-new" "crit 14: b.txt keeps B"
 pass "crit 14"
 
-log_has "pr list --state open --base main --head staging"
-log_has "pr create --base main --head staging --title Release: staging -> main --body-file"
-grep -qxF "Release PR kept current by integrate_task.sh. Each line is one task squash-committed onto staging; revert one task with \`git revert <sha>\` on staging." "$GH_LOG.body" || fail "crit 30: body header"
-grep -qF -- "- task(Proj): Task_A (" "$GH_LOG.body" || fail "crit 30: body lists A"
-grep -qF -- "- task(Proj): Task_B (" "$GH_LOG.body" || fail "crit 30: body lists B"
-pass "crit 30"
-
-# --- crit 31 ---------------------------------------------------------------------
-setup c31
-mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
-FAKE_GH_PR=7 run_ok "$D" Task_A
-ok0 "crit 31"; has "RELEASE_PR=updated"
-log_has "pr edit 7 --body-file"
-grep -q "pr create" "$GH_LOG" && fail "crit 31: pr create must not run"
-grep -qF -- "- task(Proj): Task_A (" "$GH_LOG.body" || fail "crit 31: body lists task"
-pass "crit 31"
-
-# --- crit 15 ---------------------------------------------------------------------
+# --- crit 15: origin ahead is irrelevant; the land is local ------------------------
 setup c15
 clone_push "$O" "$TMP/c15clone" x.txt 'x\n'
-X_SHA="$(git -C "$TMP/c15clone" rev-parse HEAD)"
+ORIGIN_BEFORE="$(git --git-dir="$O" for-each-ref)"
+LOCAL_STG="$(git -C "$D" rev-parse staging)"
 mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
 run_ok "$D" Task_A
 ok0 "crit 15"
-eq "$(git -C "$D" rev-parse staging~1)" "$X_SHA" "crit 15: parent is X"
+eq "$(git -C "$D" rev-parse staging~1)" "$LOCAL_STG" "crit 15: parent is the local staging tip"
 eq "$(git -C "$D" rev-list --merges --count staging)" "0" "crit 15: no merges"
-eq "$(git -C "$D" rev-parse staging)" "$(ostg)" "crit 15: local = origin"
+eq "$(git --git-dir="$O" for-each-ref)" "$ORIGIN_BEFORE" "crit 15: origin untouched"
 pass "crit 15"
 
-# --- crit 16 ---------------------------------------------------------------------
+# --- crit 16: base checks (Landing P4) ---------------------------------------------
 setup c16
 mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
 git -C "$D" switch -q staging; printf 'l\n' > "$D/l.txt"; git -C "$D" add -A; git -C "$D" commit -q -m "local only"
 git -C "$D" switch -q task/Task_A
-clone_push "$O" "$TMP/c16clone" x.txt 'x\n'
 B4="$(snap "$D" "$O")"
 run_ok "$D" Task_A
-one_err 3 "crit 16 diverged"; err_has "diverged"
-eq "$(snap "$D" "$O")" "$B4" "crit 16 diverged: snap"
+one_err 3 "crit 16 cut before a local-only staging commit"; err_has "is not based on the tip of staging"
+eq "$(snap "$D" "$O")" "$B4" "crit 16 behind: snap"
 setup c16b
-mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
 git -C "$D" switch -q staging; printf 'l\n' > "$D/l.txt"; git -C "$D" add -A; git -C "$D" commit -q -m "local only"
-git -C "$D" switch -q task/Task_A
-B4="$(snap "$D" "$O")"
+mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
+LOCAL_ONLY="$(git -C "$D" rev-parse staging)"
 run_ok "$D" Task_A
-one_err 3 "crit 16 ahead"; err_has "ahead"
-eq "$(snap "$D" "$O")" "$B4" "crit 16 ahead: snap"
+ok0 "crit 16 cut after a local-only staging commit"; has "INTEGRATE_STATE=integrated"
+eq "$(git -C "$D" rev-parse staging~1)" "$LOCAL_ONLY" "crit 16: lands on the local-only commit"
+[[ "$(git -C "$D" rev-parse staging)" != "$(ostg)" ]] || fail "crit 16: local staging must be ahead of origin"
 pass "crit 16"
 
-# --- crit 17 ---------------------------------------------------------------------
+# --- crit 17: staging moved after the cut (was a squash conflict, now Landing P4) ---
 setup c17
 mk_task_branch "$D" task/Task_A a.txt 'T1\nl2\nl3\n'
-clone_push "$O" "$TMP/c17clone" a.txt 'C1\nl2\nl3\n'
+git -C "$D" switch -q staging; printf 'C1\nl2\nl3\n' > "$D/a.txt"; git -C "$D" commit -q -am "moved"
+git -C "$D" switch -q task/Task_A
 TIP_BEFORE="$(git -C "$D" rev-parse task/Task_A)"
 B4="$(snap "$D" "$O")"
 run_ok "$D" Task_A
-one_err 2 "crit 17"; err_has "a.txt"
+one_err 3 "crit 17"; err_has "not based on the tip of staging"
 eq "$(snap "$D" "$O")" "$B4" "crit 17: snap"
 eq "$(git -C "$D" rev-parse task/Task_A)" "$TIP_BEFORE" "crit 17: task tip unchanged"
 pass "crit 17"
@@ -267,7 +256,9 @@ printf 'l1\nA\nl3\n' > "$D/a.txt"; git -C "$D" add -A; git -C "$D" commit -q -m 
 git -C "$D" branch -D staging >/dev/null; git -C "$D" update-ref -d refs/remotes/origin/staging
 B4="$(snap "$D" "$O")"
 run_ok "$D" Task_A
-one_err 3 "crit 18 no staging"; err_has "no staging branch"
+ok0 "crit 18 no staging: own branch"
+has "INTEGRATE_STATE=already-integrated"; has "INTEGRATE_TASK_BRANCH=task/Task_A"
+has "INTEGRATE_SHA=$(git -C "$D" rev-parse --short task/Task_A)"
 eq "$(snap "$D" "$O")" "$B4" "crit 18 no staging: snap"
 
 setup c18b
@@ -283,21 +274,10 @@ has "INTEGRATE_SHA=none"; has "INTEGRATE_STATE=skipped-no-branch"; has "INTEGRAT
 has "RELEASE_PR=skipped"; has "WARN: no task branch for Task_A; nothing to integrate"
 eq "$(snap "$D" "$O")" "$B4" "crit 18 allow-missing: snap"
 
-setup c18c
-mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
-git -C "$D" remote remove origin
-B4="$(snap "$D" "$O")"
-run_ok "$D" Task_A
-one_err 3 "crit 18 no origin"; err_has "no origin remote"
-eq "$(snap "$D" "$O")" "$B4" "crit 18 no origin: snap"
-
-setup c18d
-mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
-git --git-dir="$O" update-ref -d refs/heads/staging
-B4="$(snap "$D" "$O")"
-run_ok "$D" Task_A
-one_err 3 "crit 18 origin has no staging"; err_has "origin has no staging"
-eq "$(snap "$D" "$O")" "$B4" "crit 18 origin no staging: snap"
+setup c18e
+printf -- '---\nproject: [[Proj]]\nstatus: in_progress\n---\n\n# Task: No_Epic\n' > "$V/02_Tasks/Proj/No_Epic.md"
+run_ok "$D" No_Epic
+one_err 3 "crit 18 epic field missing"; err_has "epic field missing"
 pass "crit 18"
 
 setup pre
@@ -340,106 +320,102 @@ write_persona Executioner
 eq "$(snap "$D" "$O")" "$B4" "crit 19: snap"
 pass "crit 19"
 
-# --- crit 20-22 / DoD 2: tracked-clean check before any network call ---------------
+# --- crit 20-22: ref-only landing, no dirty-tree check, worktree untouched ----------
 setup c20
 mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
-clone_push "$O" "$TMP/c20clone" x.txt 'x\n'
-RS_BEFORE="$(git -C "$D" rev-parse refs/remotes/origin/staging)"
-dirty_check() { # <label> [env-assign handled by caller]
-  one_err 3 "$1"
-  eq "$(git -C "$D" rev-parse refs/remotes/origin/staging)" "$RS_BEFORE" "$1: origin/staging ref moved (a fetch ran)"
-  eq "$(snap "$D" "$O")" "$B4" "$1: snap"
-}
-printf 'dirty\n' >> "$D/a.txt"
-B4="$(snap "$D" "$O")"
-run_ok "$D" Task_A; dirty_check "modified tracked"; err_has "a.txt"
-FAKE_GIT_FAIL=fetch run_ok "$D" Task_A; dirty_check "dirty + fetch fail"
-FAKE_GIT_FAIL=ls-remote run_ok "$D" Task_A; dirty_check "dirty + ls-remote fail"
-touch "$O/reject"; run_ok "$D" Task_A; dirty_check "dirty + reject"; rm -f "$O/reject"
-git -C "$D" checkout -q -- a.txt
+printf 'dirty\n' >> "$D/b.txt"
 printf 'n\n' > "$D/new.txt"; git -C "$D" add new.txt
-B4="$(snap "$D" "$O")"
-run_ok "$D" Task_A; dirty_check "staged new file"; err_has "new.txt"
-git -C "$D" rm -qf --cached new.txt; rm -f "$D/new.txt"
 printf 'codemap\n' > "$D/CODEMAP.md"; printf 'junk\n' > "$D/junk.txt"
-CK1="$(cksum "$D/CODEMAP.md" "$D/junk.txt")"
+CK1="$(cksum "$D/b.txt" "$D/new.txt" "$D/CODEMAP.md" "$D/junk.txt")"
+ST1="$(git -C "$D" status --porcelain)"; IDX1="$(git -C "$D" ls-files -s | cksum)"
 run_ok "$D" Task_A
-ok0 "untracked files do not block"
-eq "$(cksum "$D/CODEMAP.md" "$D/junk.txt")" "$CK1" "untracked files byte-identical"
+ok0 "modified and staged tracked files, HEAD on the candidate"
+has "INTEGRATE_STATE=integrated"
+eq "$(cksum "$D/b.txt" "$D/new.txt" "$D/CODEMAP.md" "$D/junk.txt")" "$CK1" "crit 20-22: files byte-identical"
+eq "$(git -C "$D" status --porcelain)" "$ST1" "crit 20-22: status unchanged by the landing"
+eq "$(git -C "$D" ls-files -s | cksum)" "$IDX1" "crit 20-22: index untouched"
+eq "$(git -C "$D" symbolic-ref --short HEAD)" "staging" "crit 20-22: HEAD on staging"
+
+setup c20b
+mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
+git -C "$D" switch -q main
+B4="$(snap "$D" "$O")"
+run_ok "$D" Task_A
+one_err 3 "HEAD on main (Landing P3)"; err_has "HEAD is not on task/Task_A"; err_has "git switch task/Task_A"
+eq "$(snap "$D" "$O")" "$B4" "crit 20-22 P3: snap"
 pass "crit 20-22"
 
-# --- crit 23 / 24 / 26 -------------------------------------------------------------
-setup c23
+# --- crit 23 / 24 / 26: no network, whatever the origin looks like -----------------
+origin_never_used() { # <setup-name> <prepare-cmd...>: integrate exits 0, origin refs unchanged
+  local name="$1"; shift
+  setup "$name"
+  mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
+  "$@"
+  local ob; ob="$(git --git-dir="$O" for-each-ref)"
+  run_ok "$D" Task_A
+  ok0 "$name"; has "INTEGRATE_STATE=integrated"
+  eq "$(git --git-dir="$O" for-each-ref)" "$ob" "$name: origin refs unchanged"
+  git -C "$D" rev-parse -q --verify refs/heads/task/Task_A >/dev/null 2>&1 && fail "$name: branch kept"
+  return 0
+}
+prep_reject() { touch "$O/reject"; }
+prep_url() { git -C "$D" remote set-url origin "$TMP/nope.git"; }
+prep_noorigin() { git -C "$D" remote remove origin; }
+prep_nostaging() { git --git-dir="$O" update-ref -d refs/heads/staging; }
+origin_never_used c23 prep_reject
+origin_never_used c24a prep_url
+origin_never_used c24b prep_noorigin
+origin_never_used c24c prep_nostaging
+for sub in fetch ls-remote push pull; do
+  FAKE_GIT_FAIL=$sub origin_never_used "c24-$sub" true
+done
+pass "crit 23 / 24"
+
+setup c26
 mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
 TIP_A="$(git -C "$D" rev-parse task/Task_A)"
-touch "$O/reject"
-B4="$(snap "$D" "$O")"
 run_ok "$D" Task_A
-one_err 5 "crit 23 push rejected"
-eq "$(snap "$D" "$O")" "$B4" "crit 23: snap"
-eq "$(git -C "$D" rev-parse refs/remotes/origin/staging)" "$(ostg)" "crit 23: tracking ref not advanced"
-[[ ! -s "$GH_LOG" ]] || fail "crit 23: gh must not run"
-pass "crit 23"
-rm -f "$O/reject"
-
-git -C "$D" remote set-url origin "$TMP/nope.git"
-B4="$(snap "$D" "$O")"
+ok0 "crit 26 first run"
 run_ok "$D" Task_A
-one_err 5 "crit 24a broken url"; eq "$(snap "$D" "$O")" "$B4" "crit 24a: snap"
-git -C "$D" remote set-url origin "$O"
-FAKE_GIT_FAIL=fetch run_ok "$D" Task_A
-one_err 5 "crit 24b fetch"; err_has "fetch"; eq "$(snap "$D" "$O")" "$B4" "crit 24b: snap"
-FAKE_GIT_FAIL=ls-remote run_ok "$D" Task_A
-one_err 5 "crit 24c ls-remote"; eq "$(snap "$D" "$O")" "$B4" "crit 24c: snap"
-pass "crit 24"
-
-run_ok "$D" Task_A
-ok0 "crit 26 re-run"
+ok0 "crit 26 re-run"; has "INTEGRATE_STATE=already-integrated"
 eq "$(git -C "$D" log --first-parent --fixed-strings --grep="Task-Commit: $TIP_A" --format=%H staging | wc -l | tr -d ' ')" "1" "crit 26: exactly one squash"
-eq "$(git -C "$D" rev-parse staging)" "$(ostg)" "crit 26: local = origin"
 git -C "$D" rev-parse -q --verify refs/heads/task/Task_A >/dev/null 2>&1 && fail "crit 26: branch not deleted"
 pass "crit 26"
 
-# --- crit 25 / 33 / DoD 3 ------------------------------------------------------------
+# --- crit 25 / 33 / DoD 3: gh is never invoked; idempotency without a branch ----------
 setup c25
 mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
 TIP_A="$(git -C "$D" rev-parse task/Task_A)"
-PRE="$(git -C "$D" rev-parse staging)"
-FAKE_GH_FAIL=create run_ok "$D" Task_A
+run_ok "$D" Task_A
 ok0 "crit 25a"
-has "RELEASE_PR=failed"; has "INTEGRATE_STATE=integrated"
-grep -q '^WARN: release PR not updated (gh pr create failed' "$TMP/out" || fail "crit 25a: WARN line"
-git -C "$D" rev-parse -q --verify refs/heads/task/Task_A >/dev/null 2>&1 && fail "crit 25a: branch kept"
-eq "$(git -C "$D" rev-parse staging)" "$(ostg)" "crit 25a: local = origin"
-POST="$(ostg)"; CNT="$(git --git-dir="$O" rev-list --count staging)"
+has "RELEASE_PR=skipped"; has "INTEGRATE_STATE=integrated"
+[[ ! -s "$GH_LOG" ]] || fail "crit 25a: gh must not run"
+POST="$(git -C "$D" rev-parse staging)"; CNT="$(git -C "$D" rev-list --count staging)"
 pass "crit 25a"
 
 git -C "$D" branch task/Task_A "$TIP_A"; git -C "$D" switch -q main
-git -C "$D" update-ref refs/heads/staging "$PRE"
-touch "$O/reject"
 run_ok "$D" Task_A
 ok0 "crit 25b"
 has "INTEGRATE_STATE=already-integrated"
 has "INTEGRATE_SHA=$(git -C "$D" rev-parse --short "$POST")"
-eq "$(ostg)" "$POST" "crit 25b: origin unchanged"
-eq "$(git --git-dir="$O" rev-list --count staging)" "$CNT" "crit 25b: no new commit"
-eq "$(git -C "$D" rev-parse staging)" "$POST" "crit 25b: local = origin"
-eq "$(git -C "$D" symbolic-ref --short HEAD)" "staging" "crit 25b: HEAD on staging"
+eq "$(git -C "$D" rev-list --count staging)" "$CNT" "crit 25b: no new commit"
+eq "$(git -C "$D" rev-parse staging)" "$POST" "crit 25b: staging unchanged"
+eq "$(git -C "$D" symbolic-ref --short HEAD)" "main" "crit 25b: HEAD still on main"
 git -C "$D" rev-parse -q --verify refs/heads/task/Task_A >/dev/null 2>&1 && fail "crit 25b: branch kept"
-log_has "pr create"
-rm -f "$O/reject"
+[[ ! -s "$GH_LOG" ]] || fail "crit 25b: gh must not run"
 pass "crit 25b"
 
+git -C "$D" switch -q staging
 git -C "$D" switch -q --no-track -c task/Task_A staging
 printf 'l1\nA2\nl3\n' > "$D/a.txt"; git -C "$D" add -A; git -C "$D" commit -q -m "again"
 run_ok "$D" Task_A
 ok0 "crit 25c"; has "INTEGRATE_STATE=integrated"
-eq "$(git --git-dir="$O" rev-list --count staging)" "$((CNT + 1))" "crit 25c: reused slug integrates as a new commit"
+eq "$(git -C "$D" rev-list --count staging)" "$((CNT + 1))" "crit 25c: reused slug integrates as a new commit"
 pass "crit 25c"
 
 setup c25b2
 mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
-TIP_A="$(git -C "$D" rev-parse task/Task_A)"; S0="$(git -C "$D" rev-parse staging)"
+TIP_A="$(git -C "$D" rev-parse task/Task_A)"
 run_ok "$D" Task_A; ok0 "25b2 integrate A"
 A_NEW="$(git -C "$D" rev-parse staging)"
 mk_task_branch "$D" task/Task_B b.txt 'b-new\n'
@@ -447,36 +423,54 @@ run_ok "$D" Task_B; ok0 "25b2 integrate B"
 B_NEW="$(git -C "$D" rev-parse staging)"
 eq "$(git -C "$D" rev-parse staging~1)" "$A_NEW" "25b2: A' is B'~1"
 git -C "$D" log -1 --format=%B staging | grep -qF "Task-Commit: $TIP_A" && fail "25b2: B message must not carry A trailer"
-CNT="$(git --git-dir="$O" rev-list --count staging)"
+CNT="$(git -C "$D" rev-list --count staging)"
 git -C "$D" branch task/Task_A "$TIP_A"; git -C "$D" switch -q main
-git -C "$D" update-ref refs/heads/staging "$S0"
-touch "$O/reject"
 run_ok "$D" Task_A
 ok0 "crit 25b2"
-has "INTEGRATE_STATE=already-integrated"; has "INTEGRATE_SHA=$(git -C "$D" rev-parse --short "$B_NEW")"
-eq "$(ostg)" "$B_NEW" "25b2: origin unchanged"
-eq "$(git --git-dir="$O" rev-list --count staging)" "$CNT" "25b2: no new commit"
-eq "$(git -C "$D" rev-parse staging)" "$B_NEW" "25b2: local = origin"
-eq "$(git -C "$D" symbolic-ref --short HEAD)" "staging" "25b2: HEAD on staging"
+has "INTEGRATE_STATE=already-integrated"; has "INTEGRATE_SHA=$(git -C "$D" rev-parse --short "$A_NEW")"
+eq "$(git -C "$D" rev-list --count staging)" "$CNT" "25b2: no new commit"
+eq "$(git -C "$D" rev-parse staging)" "$B_NEW" "25b2: staging unchanged"
+eq "$(git -C "$D" symbolic-ref --short HEAD)" "main" "25b2: HEAD still on main"
 git -C "$D" rev-parse -q --verify refs/heads/task/Task_A >/dev/null 2>&1 && fail "25b2: branch kept"
-rm -f "$O/reject"
 pass "crit 25 / 33"
 
-# --- D3 landing failure -> idempotent recovery -------------------------------------
+# --- gh never invoked, with or without gh on PATH (crit 30 / 31 / 32 retired) ---------
+setup c32a
+mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
+FAKE_GH_PR=7 run_ok "$D" Task_A
+ok0 "crit 32 gh on PATH"; has "RELEASE_PR=skipped"
+[[ ! -s "$GH_LOG" ]] || fail "crit 32: gh must not run"
+setup c32b
+mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
+PATH="$NOGH_PATH" run_ok "$D" Task_A
+ok0 "crit 32 no gh"; has "RELEASE_PR=skipped"
+if grep -q 'gh' "$TMP/out"; then fail "crit 32: no gh warning expected ($(cat "$TMP/out"))"; fi
+pass "crit 32"
+
+# --- D3 (landing precondition P3) -> switch -> integrates ------------------------------
 setup d3
 mk_task_branch "$D" task/Task_X new.txt 'task\n'
 git -C "$D" switch -q main
-printf 'local\n' > "$D/new.txt"
-CK1="$(cksum "$D/new.txt")"
+B4="$(snap "$D" "$O")"
 run_ok "$D" Task_X
-one_err 2 "D3 landing failure"; err_has "pushed"; err_has "re-run integrate_task"
-eq "$(git --git-dir="$O" log -1 --format=%s staging)" "task(Proj): Task_X" "D3: origin has the squash"
-eq "$(cksum "$D/new.txt")" "$CK1" "D3: untracked file byte-identical"
-rm -f "$D/new.txt"
+one_err 3 "D3 HEAD on main"; err_has "git switch task/Task_X"
+eq "$(snap "$D" "$O")" "$B4" "D3: snap"
+git -C "$D" switch -q task/Task_X
 run_ok "$D" Task_X
-ok0 "D3 recovery"; has "INTEGRATE_STATE=already-integrated"
+ok0 "D3 after the switch"; has "INTEGRATE_STATE=integrated"
 git -C "$D" rev-parse -q --verify refs/heads/task/Task_X >/dev/null 2>&1 && fail "D3: branch kept"
 pass "D3"
+
+# --- landing failure LF0 -> exit 2, identical re-run finishes (E2 telemetry) -------------
+setup lf0
+mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
+B4="$(snap "$D" "$O")"
+FAKE_GIT_FAIL=commit-tree run_ok "$D" Task_A
+one_err 2 "LF0 landing failure"; err_has "landing step 0 failed"
+eq "$(snap "$D" "$O")" "$B4" "LF0: nothing changed"
+run_ok "$D" Task_A
+ok0 "LF0 re-run"; has "INTEGRATE_STATE=integrated"
+pass "LF0"
 
 # --- crit 29 / 42 ------------------------------------------------------------------
 setup c29a
@@ -484,6 +478,7 @@ git -C "$D" switch -q --no-track -c orch/r1/Task_A staging
 printf 'l1\nA\nl3\n' > "$D/a.txt"; git -C "$D" add -A; git -C "$D" commit -q -m w
 run_ok "$D" Task_A
 ok0 "crit 29 orch only"; has "INTEGRATE_TASK_BRANCH=orch/r1/Task_A"
+git -C "$D" log -1 --format=%B staging | grep -qxF "Task-Branch: orch/r1/Task_A" || fail "crit 29: legacy Task-Branch trailer"
 
 setup c29b
 mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
@@ -498,87 +493,86 @@ git -C "$D" branch orch/a/b/Task_A staging
 run_ok "$D" Task_A
 one_err 3 "crit 29 nested"; err_has "no task branch"
 
+setup c29e
+git -C "$D" switch -q --no-track -c orch/r1/Task_B staging
+printf 'b1\n' > "$D/b.txt"; git -C "$D" add -A; git -C "$D" commit -q -m b
+git -C "$D" switch -q --no-track -c orch/r1/Task_A
+printf 'l1\nA\nl3\n' > "$D/a.txt"; git -C "$D" add -A; git -C "$D" commit -q -m a
+B4="$(snap "$D" "$O")"
+run_ok "$D" Task_A
+one_err 3 "crit 29 chain guard"; err_has "orch/r1/Task_B"; err_has "migrate_run_chain.sh"
+eq "$(snap "$D" "$O")" "$B4" "crit 29 chain guard: snap"
+
 setup c29d
+git -C "$D" switch -q staging
 printf 'l1\nC\nl3\n' > "$D/a.txt"
 (cd "$D" && /bin/bash "$S/commit_task.sh" --task-path "$(TP Task_C)" --source-persona Executioner --run-id r1) > "$TMP/ct.out" 2>&1 \
   || fail "crit 29: commit_task r1 failed ($(cat "$TMP/ct.out"))"
-git -C "$D" rev-parse -q --verify refs/heads/orch/r1/Task_C >/dev/null || fail "crit 29: orch/r1/Task_C missing"
-touch "$O/reject"
+eq "$(git -C "$D" symbolic-ref --short HEAD)" "staging" "crit 29: commit_task landed on staging"
+git -C "$D" for-each-ref --format='%(refname)' refs/heads/orch/ refs/heads/task/ | grep -q . && fail "crit 29: no run or task branch expected"
+LANDED="$(git -C "$D" rev-parse staging)"
 run_ok "$D" Task_C
-one_err 5 "crit 29 transient"
-eq "$(/bin/bash "$S/panel_guard.sh" --task Task_C --run-id r1 --state-file "$TMP/ir" >/dev/null; echo $?)" "0" "crit 42: first convene"
+ok0 "crit 29 integrate after commit_task"; has "INTEGRATE_STATE=already-integrated"
+has "INTEGRATE_SHA=$(git -C "$D" rev-parse --short "$LANDED")"
 (cd "$D" && /bin/bash "$S/commit_task.sh" --task-path "$(TP Task_C)" --source-persona Executioner --run-id r2) > "$TMP/ct.out" 2>&1 \
   || fail "crit 29: commit_task r2 failed ($(cat "$TMP/ct.out"))"
 grep -qx "COMMIT_SHA=none" "$TMP/ct.out" || fail "crit 29: r2 should commit nothing ($(cat "$TMP/ct.out"))"
-eq "$(git -C "$D" for-each-ref refs/heads/orch/r2/)" "" "crit 29: no r2 branch"
+eq "$(git -C "$D" for-each-ref refs/heads/orch/ refs/heads/task/)" "" "crit 29: no r2 or task branch"
+pass "crit 29"
+
+# crit 42 (panel guard, atom level)
+RC42=0; /bin/bash "$S/panel_guard.sh" --task Task_C --run-id r1 --state-file "$TMP/ir" >/dev/null 2>&1 || RC42=$?
+eq "$RC42" "0" "crit 42: first convene"
 RC42=0; /bin/bash "$S/panel_guard.sh" --task Task_C --run-id r2 --state-file "$TMP/ir" >/dev/null 2>&1 || RC42=$?
 eq "$RC42" "3" "crit 42: second convene refused"
-rm -f "$O/reject"
-run_ok "$D" Task_C
-ok0 "crit 29 retry"; has "INTEGRATE_TASK_BRANCH=orch/r1/Task_C"
-pass "crit 29 / 42"
-
-# --- crit 32 --------------------------------------------------------------------------
-setup c32a
-mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
-PATH="$NOGH_PATH" run_ok "$D" Task_A
-ok0 "crit 32 no gh"; has "RELEASE_PR=skipped"; has "WARN: release PR skipped: gh not installed"
-git -C "$D" rev-parse -q --verify refs/heads/task/Task_A >/dev/null 2>&1 && fail "crit 32: branch kept"
-setup c32b
-mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
-FAKE_GH_AUTH_RC=1 run_ok "$D" Task_A
-ok0 "crit 32 no auth"; has "WARN: release PR skipped: gh not authenticated"
-git -C "$D" rev-parse -q --verify refs/heads/task/Task_A >/dev/null 2>&1 && fail "crit 32: branch kept (auth)"
-setup c32c
-mk_task_branch "$D" task/Task_A a.txt 'l1\nA\nl3\n'
-FAKE_GH_FAIL=list run_ok "$D" Task_A
-ok0 "crit 32 list fail"; has "RELEASE_PR=failed"
-grep -q '^WARN: .*gh pr list' "$TMP/out" || fail "crit 32: WARN names gh pr list"
-pass "crit 32"
+pass "crit 42"
 
 # --- crit 27 / 28 / telemetry ---------------------------------------------------------
 TEL="$(cat "$V"/04_Logs/Telemetry/*.jsonl)"
-for pat in '"status":"success"' '"status":"error"' '"error_class":"E5"' '"error_class":"E3"' '"error_class":"E2"'; do
+for pat in '"status":"success"' '"status":"error"' '"error_class":"E3"' '"error_class":"E2"'; do
   printf '%s\n' "$TEL" | grep 'integrate_task' | grep -q "$pat" || fail "telemetry lacks $pat for integrate_task"
 done
 printf '%s\n' "$TEL" | grep -q '"macro":"integrate_task"' || fail "telemetry macro field"
 pass "crit 27/28 telemetry"
 
 # --- crit 34 / DoD 4 -------------------------------------------------------------------
-grep -q "pr merge" "$TMP/gh_all.log" && fail "crit 34: gh pr merge was invoked"
+[[ ! -s "$TMP/gh_all.log" ]] || fail "crit 34: gh was invoked ($(cat "$TMP/gh_all.log"))"
 while read -r o sha; do
   eq "$(git --git-dir="$o" rev-parse refs/heads/main)" "$sha" "crit 34: origin main unchanged ($o)"
 done < "$TMP/mains"
+for sub in push fetch ls-remote pull; do
+  grep -qx "$sub" "$GIT_CALLS" && fail "crit 34: the atom ran git $sub"
+done
+[[ -s "$GIT_CALLS" ]] || fail "crit 34: git call log empty (harness broken)"
 SRC="$SCRIPTS/integrate_task.sh"
-CODE="$(grep -vE '^[[:space:]]*#' "$SRC")"
-PUSHES="$(printf '%s\n' "$CODE" | grep 'git push' || true)"
-[[ -n "$PUSHES" ]] || fail "crit 34: no git push line found"
-while IFS= read -r l; do
-  case "$l" in *refs/heads/staging*) ;; *) fail "crit 34: push not to refs/heads/staging: $l" ;; esac
-  case "$l" in *+*|*" -f"*) fail "crit 34: forced push: $l" ;; esac
-done <<< "$PUSHES"
-for bad in '--force' '--no-verify' 'pr merge' 'git merge ' 'git reset' 'git stash' 'git clean' 'git rebase' 'git pull'; do
+LIB="$SCRIPTS/lib_git_flow.sh"
+CODE="$(grep -hvE '^[[:space:]]*#' "$SRC" "$LIB")"
+for bad in 'git push' 'git fetch' 'ls-remote' '--force' '--no-verify' '--detach' 'pr merge' 'git merge ' 'merge-tree' 'git reset' 'git stash' 'git clean' 'git rebase' 'git pull'; do
   printf '%s\n' "$CODE" | grep -qF -- "$bad" && fail "crit 34: forbidden '$bad' in script"
 done
-TOK="$(printf '%s\n' "$CODE" | grep -oE '[A-Za-z0-9_]+\.sh' | sort -u | paste -sd, -)"
-eq "$TOK" "emit_telemetry.sh,integrate_task.sh,persona_check.sh" "crit 34: .sh tokens"
-REFS="$(printf '%s\n' "$CODE" | grep -oE 'SCRIPT_DIR/[A-Za-z0-9_]+\.sh' | sort -u | paste -sd, -)"
+printf '%s\n' "$CODE" | grep -qE '(^|[^A-Za-z])gh ' && fail "crit 34: gh invoked in script"
+SRCCODE="$(grep -vE '^[[:space:]]*#' "$SRC")"
+REFS="$(printf '%s\n' "$SRCCODE" | grep -oE 'SCRIPT_DIR/[A-Za-z0-9_]+\.sh' | grep -v 'lib_' | sort -u | paste -sd, -)"
 eq "$REFS" "SCRIPT_DIR/emit_telemetry.sh,SCRIPT_DIR/persona_check.sh" "crit 34: called atoms"
-printf '%s\n' "$CODE" | grep -qE '^(source |\. )' && fail "crit 34: source/dot-include present"
+SRCD="$(printf '%s\n' "$SRCCODE" | grep -E '^(source |\. )' | grep -oE 'lib_[a-z_]+\.sh' | sort -u | paste -sd, -)"
+eq "$SRCD" "lib_epic.sh,lib_git_flow.sh" "crit 34: sourced files"
 pass "crit 34"
 
 # --- DoD 5: header ---------------------------------------------------------------------
 HDR="$(sed '/^set -euo pipefail/q' "$SRC")"
-for need in '5  transient' 'INTEGRATE_SHA=' 'INTEGRATE_STATE=' 'INTEGRATE_TASK_BRANCH=' 'RELEASE_PR=' 'WARN:'; do
+for need in 'INTEGRATE_SHA=' 'INTEGRATE_STATE=' 'INTEGRATE_TASK_BRANCH=' 'RELEASE_PR=' 'WARN:' 'never exits 5'; do
   printf '%s\n' "$HDR" | grep -qF -- "$need" || fail "header lacks '$need'"
 done
+if printf '%s\n' "$HDR" | grep -qF '5  transient'; then fail "header still documents exit 5 transient"; fi
 pass "header"
 
 # --- bash 3.2 --------------------------------------------------------------------------
 RC=0; /bin/bash -n "$SRC" 2>"$TMP/syn" || RC=$?
 eq "$RC" "0" "/bin/bash -n integrate_task.sh"
+RC=0; /bin/bash -n "$LIB" 2>"$TMP/syn" || RC=$?
+eq "$RC" "0" "/bin/bash -n lib_git_flow.sh"
 BASH4='declare -A|local -A|typeset -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^|,|\^)\}|\|&|&>>|coproc|\$\{[A-Za-z_]+@[UuLlQEPAa]\}|;;&|;&|\[\[ -v |printf -v|wait -n|\$EPOCHSECONDS|\$EPOCHREALTIME|\$SRANDOM|\$BASH_ARGV0'
-HITS="$(grep -nE "$BASH4" "$SRC" | grep -vE '^[0-9]+:[[:space:]]*#' || true)"
+HITS="$(grep -nE "$BASH4" "$SRC" "$LIB" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
 eq "$HITS" "" "no bash-4+ constructs"
 eq "$(head -n 1 "$SRC")" "#!/usr/bin/env bash" "shebang"
 pass "bash 3.2"

@@ -33,7 +33,7 @@ echo v1 > "$P/src/app.txt"
 
 TASK="$V/02_Tasks/Proj/Acc_Task.md"
 mk_task() {
-  printf -- '---\nproject: [[Proj]]\nstatus: %s\nin_progress_at: 2026-11-29T00:00:00Z\ngateway_provenance: human\n---\n\n# Task: Acc\n\n## 🧪 Verification Gateway\n- **Test Command:** `bash tests/fixture_gate.sh`\n\n## 📐 Spec\n\n## Spec: Acc\n\n### Files touched\n- [EDIT] `src/app.txt`\n\n## 🏁 COMPLETION SUMMARY (Post-Mortem)\n- **Technical Meat:** (x)\n- **Deviations:** (x)\n- **Debt/Future:** (x)\n- **Verification Proof:** (x)\n' "${1:-in_progress}" > "$TASK"
+  printf -- '---\nproject: [[Proj]]\nepic: none\nstatus: %s\nin_progress_at: 2026-11-29T00:00:00Z\ngateway_provenance: human\n---\n\n# Task: Acc\n\n## 🧪 Verification Gateway\n- **Test Command:** `bash tests/fixture_gate.sh`\n\n## 📐 Spec\n\n## Spec: Acc\n\n### Files touched\n- [EDIT] `src/app.txt`\n\n## 🏁 COMPLETION SUMMARY (Post-Mortem)\n- **Technical Meat:** (x)\n- **Deviations:** (x)\n- **Debt/Future:** (x)\n- **Verification Proof:** (x)\n' "${1:-in_progress}" > "$TASK"
 }
 mk_task; printf '# summary\n' > "$MARK/content.md"
 WORKERS="builder backend-builder frontend-builder researcher story-writer Builder"
