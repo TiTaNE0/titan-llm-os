@@ -87,7 +87,7 @@ Required:
   --source-persona <name>   Caller-claimed persona (must be Executioner)
 
 Optional:
-  --run-id <id>             Orchestrator mode: adds an `Orchestrator run:` body line; out-of-list
+  --run-id <id>             Orchestrator mode: adds an \`Orchestrator run:\` body line; out-of-list
                             tracked changes are left dirty and reported (IGNORED). The task lands on
                             its integration branch (epic/<slug>, staging or task/<slug>) either way
   --caller-role <role>      Caller's kit role; a worker-class role is refused (E4)
