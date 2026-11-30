@@ -10,7 +10,7 @@
 
 # BSD-awk function definitions; callers prepend: awk "$SECTION_AWK"'<prog>'
 SECTION_AWK='
-# Template section position (1..10, file order) of a `## ` header line, 0 if not a template header.
+# Template section position (1..11, file order) of a `## ` header line, 0 if not a template header.
 # Header text after `##`, trailing-trimmed, with one optional leading token made only of
 # non-alphanumeric characters (emoji/marker) removed. Tokens with a letter or digit stay.
 function sec_heading_name(line,   h) {
@@ -23,7 +23,7 @@ function sec_heading_name(line,   h) {
 function sec_tpl_idx(line,   h, n, names, i, N, c) {
   if (line !~ /^##[[:space:]]/) return 0
   h = sec_heading_name(line)
-  n = split("Declarative Objective|Definition of Done|Verification Gateway|Agent Implementation Plan|Research Notes|Spec|Validator Report|Verification Output|COMPLETION SUMMARY|Related Context", names, "|")
+  n = split("Declarative Objective|Definition of Done|Verification Gateway|Agent Implementation Plan|Research Notes|Spec|Validator Report|Verification Output|Postmortem|COMPLETION SUMMARY|Related Context", names, "|")
   for (i = 1; i <= n; i++) {
     N = names[i]
     if (h == N) return i

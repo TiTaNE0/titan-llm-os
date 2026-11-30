@@ -70,6 +70,12 @@ epic: {{epic}}
 > this section is the result. May be empty for tasks not run through `/execute_task`.
 <!-- write_task_section section=verification_output -->
 
+## 🧯 Postmortem
+> Populated by the circuit breaker (T5) when a task is rolled back and set to deferred.
+> Holds the failure, the saved patch path under 04_Logs/Postmortems/ and the next step.
+> Written only by write_task_section.sh --section postmortem. May be empty.
+<!-- write_task_section section=postmortem -->
+
 ## 🏁 COMPLETION SUMMARY (Post-Mortem)
 > ⚠️ **Completion Gate:** Agents must NOT fill this section and declare the task done autonomously. The user must explicitly trigger `/close_task` after reviewing the Verification Gateway output. Filling this section without user instruction is a kernel violation (§ 1.3).
 - **Technical Meat:** (Filled by agent: What was actually changed? Any new dependencies?)

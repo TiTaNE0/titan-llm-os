@@ -13,6 +13,7 @@
 #
 # Match semantics:
 #   - Section headers match exactly `## <column>` (e.g., `## Todo`, `## In Progress`).
+#   - A missing --to column is created (before the first `***` / `%% kanban:settings` line, else at EOF).
 #   - Task line is identified by literal substring containing --task-link (e.g.,
 #     `[[TaskName]]`). Caller must pass the exact wikilink form present in the
 #     board. For raw [[Name]] tasks (Phase 2 default), pass [[Name]]. For
@@ -162,18 +163,32 @@ fi
 TMP_FILE="$(mktemp "$BOARD.XXXXXX")"
 trap 'rm -f "$TMP_FILE"' EXIT
 
-awk -v from="$FROM" -v to="$TO" -v link="$TASK_LINK" -v task_line="$TASK_LINE_CONTENT" '
-  BEGIN { in_from = 0 }
+# A missing TO column is created: before the first `***` / `%% kanban:settings` line, else at EOF.
+TO_EXISTS=0
+if grep -qxF -- "## $TO" "$BOARD"; then TO_EXISTS=1; fi
+
+awk -v from="$FROM" -v to="$TO" -v link="$TASK_LINK" -v task_line="$TASK_LINE_CONTENT" -v to_exists="$TO_EXISTS" '
+  function emit(s) { print s; nprinted++; prev = s }
+  function new_column() {
+    if (nprinted > 0 && prev != "") emit("")
+    emit("## " to)
+    emit(task_line)
+    emit("")
+    made = 1
+  }
+  BEGIN { in_from = 0; nprinted = 0; prev = ""; made = 0 }
   /^## / {
     in_from = ($0 == "## " from)
-    print
-    if ($0 == "## " to) print task_line   # insert at top of TO
+    emit($0)
+    if ($0 == "## " to) emit(task_line)   # insert at top of TO
     next
   }
   in_from && index($0, link) > 0 {
     next   # skip - remove from FROM
   }
-  { print }
+  !to_exists && !made && ($0 == "***" || index($0, "%% kanban:settings") == 1) { new_column() }
+  { emit($0) }
+  END { if (!to_exists && !made) new_column() }
 ' "$BOARD" > "$TMP_FILE"
 
 if ! mv "$TMP_FILE" "$BOARD"; then

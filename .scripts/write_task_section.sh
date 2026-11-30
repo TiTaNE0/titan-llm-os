@@ -2,8 +2,10 @@
 # write_task_section.sh
 #
 # Persona-gated mutator for /execute_task macro-owned task sections.
-# The ONLY sanctioned writer for the four anchor-marked sections in task .md files:
-#   research_notes, spec, validator_report, verification_output
+# The ONLY sanctioned writer for the five anchor-marked sections in task .md files:
+#   research_notes, spec, validator_report, verification_output, postmortem
+# Legacy rule: a task file without the postmortem anchor gets the template block inserted
+# (before COMPLETION SUMMARY, else at EOF) on its first postmortem write; other sections never do.
 #
 # Enforcement (load-bearing - this is half of the persona-origin guard story):
 #   1. source_persona arg must be "Executioner" (per spec step 3 + step 4 collapse)
@@ -30,7 +32,7 @@ Usage: $(basename "$0") --task-path <abs> --section <enum> --source-persona <nam
 
 Required:
   --task-path <abs>          Absolute path to task .md
-  --section <enum>           research_notes | spec | validator_report | verification_output
+  --section <enum>           research_notes | spec | validator_report | verification_output | postmortem
   --source-persona <name>    Caller-claimed persona (must be Executioner; verified against live state)
   --content-file <abs>|-     Absolute path to file containing markdown content to inject;
                              '-' = read stdin (for Bash-scoped subagents via heredoc)
@@ -70,7 +72,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 
 STDIN_TMP=""
 TMP_FILE=""
-cleanup() { rm -f "$TMP_FILE" "$STDIN_TMP"; }
+LEGACY_TMP=""
+cleanup() { rm -f "$TMP_FILE" "$STDIN_TMP" "$LEGACY_TMP"; }
 trap cleanup EXIT
 
 emit_err() {
@@ -86,7 +89,7 @@ if [[ -z "$TASK_PATH" || -z "$SECTION" || -z "$SOURCE_PERSONA" || -z "$CONTENT_F
 fi
 
 case "$SECTION" in
-  research_notes|spec|validator_report|verification_output) ;;
+  research_notes|spec|validator_report|verification_output|postmortem) ;;
   *) echo "E3: invalid section '$SECTION'" >&2; emit_err E3; exit 3 ;;
 esac
 
@@ -136,6 +139,56 @@ fi
 # Step 5: locate anchor comment line.
 ANCHOR="<!-- write_task_section section=$SECTION -->"
 ANCHOR_LINE="$(grep -nF "$ANCHOR" "$TASK_PATH" | head -1 | cut -d: -f1 || true)"
+SRC_FILE="$TASK_PATH"
+
+# The postmortem block exactly as Task_Template.md carries it.
+postmortem_block() {
+  printf '%s\n' \
+    '## 🧯 Postmortem' \
+    '> Populated by the circuit breaker (T5) when a task is rolled back and set to deferred.' \
+    '> Holds the failure, the saved patch path under 04_Logs/Postmortems/ and the next step.' \
+    '> Written only by write_task_section.sh --section postmortem. May be empty.' \
+    "$ANCHOR"
+}
+
+# first_unfenced_header <file> <template idx>: line number of the first unfenced header of that rank.
+first_unfenced_header() {
+  awk "$SECTION_AWK"'{ fa = sec_fence($0) } !fa && sec_tpl_idx($0) == want { print NR; exit }' want="$2" "$1"
+}
+
+# Legacy task file (created before the postmortem section existed): no postmortem anchor.
+# Insert the template block into a temp copy right before the COMPLETION SUMMARY header (EOF
+# when absent) and run every later step against that copy; the original is replaced once, at the end.
+if [[ -z "$ANCHOR_LINE" && "$SECTION" == "postmortem" ]]; then
+  PM_IDX="$(awk "$SECTION_AWK"'BEGIN { print sec_tpl_idx("## Postmortem") }')"
+  CS_IDX="$(awk "$SECTION_AWK"'BEGIN { print sec_tpl_idx("## COMPLETION SUMMARY") }')"
+  if [[ "$PM_IDX" -lt 1 || "$CS_IDX" -lt 1 ]]; then
+    echo "E3: lib_section.sh has no Postmortem template header; refusing" >&2
+    emit_err E3
+    exit 3
+  fi
+  if [[ -n "$(first_unfenced_header "$TASK_PATH" "$PM_IDX")" ]]; then
+    echo "E3: postmortem header present without its anchor in $TASK_PATH; refusing" >&2
+    emit_err E3
+    exit 3
+  fi
+  CS_LINE="$(first_unfenced_header "$TASK_PATH" "$CS_IDX")"
+  LEGACY_TMP="$(mktemp "$TASK_PATH.XXXXXX")"
+  {
+    if [[ -n "$CS_LINE" ]]; then
+      head -n "$((CS_LINE - 1))" "$TASK_PATH"
+      postmortem_block
+      echo
+      tail -n "+$CS_LINE" "$TASK_PATH"
+    else
+      cat "$TASK_PATH"
+      echo
+      postmortem_block
+    fi
+  } > "$LEGACY_TMP"
+  SRC_FILE="$LEGACY_TMP"
+  ANCHOR_LINE="$(grep -nF "$ANCHOR" "$SRC_FILE" | head -1 | cut -d: -f1 || true)"
+fi
 
 if [[ -z "$ANCHOR_LINE" ]]; then
   echo "E3: section anchor not found in $TASK_PATH for section '$SECTION'" >&2
@@ -144,9 +197,9 @@ if [[ -z "$ANCHOR_LINE" ]]; then
 fi
 
 # Determine END_LINE: line before next template `## ` header (lib_section.sh), or EOF.
-END_LINE="$(section_end_line "$TASK_PATH" "$ANCHOR_LINE")"
+END_LINE="$(section_end_line "$SRC_FILE" "$ANCHOR_LINE")"
 
-if FOREIGN_HDG="$(section_foreign_heading "$TASK_PATH" "$ANCHOR_LINE" "$END_LINE")"; then
+if FOREIGN_HDG="$(section_foreign_heading "$SRC_FILE" "$ANCHOR_LINE" "$END_LINE")"; then
   echo "E3: section contains hand-authored heading '$FOREIGN_HDG'; refusing write (move it out of the section first)" >&2
   emit_err E3
   exit 3
@@ -168,7 +221,7 @@ if awk -v start="$ANCHOR_LINE" -v end="$END_LINE" '
       exit
     }
     END { exit !has }
-  ' "$TASK_PATH"; then
+  ' "$SRC_FILE"; then
   HAS_CONTENT=1
 fi
 
@@ -182,11 +235,11 @@ fi
 TMP_FILE="$(mktemp "$TASK_PATH.XXXXXX")"
 
 {
-  sed -n "1,${ANCHOR_LINE}p" "$TASK_PATH"
+  sed -n "1,${ANCHOR_LINE}p" "$SRC_FILE"
   echo
   cat "$CONTENT_FILE"
   echo
-  sed -n "$((END_LINE + 1)),\$p" "$TASK_PATH"
+  sed -n "$((END_LINE + 1)),\$p" "$SRC_FILE"
 } > "$TMP_FILE"
 
 if ! mv "$TMP_FILE" "$TASK_PATH"; then

@@ -134,7 +134,7 @@ gs "$G" "$TMP/d3d.md" populated; eq "d3_plain_still_matches populated" "$RC" 0
 
 HDRS=$'## 📋 Declarative Objective\n## Declarative Objective\n## 🏁 COMPLETION SUMMARY (Post-Mortem)\n## 🔗 Related Context\n## 📐 Spec\n## Spec: T\n## Spec: Validator Report\n## ⚡ Task: Validator Report\n## 1. Spec\n## [x] Spec\n## Strategy'
 tbl() { ( . "$1/.scripts/lib_section.sh"; printf '%s\n' "$HDRS" | awk "$SECTION_AWK"'{ print sec_tpl_idx($0) "," sec_is_template($0) }' ); }
-[ "$(tbl "$G")" = "$(tbl "$R")" ] && pass "d3_template_table_unchanged" || fail "d3_template_table_unchanged"
+[ "$(tbl "$G")" = "$(tbl "$R" | awk -F, '{ r = $1; if (r >= 9) r = r + 1; print r "," $2 }')" ] && pass "d3_template_table_unchanged" || fail "d3_template_table_unchanged"
 
 # --- DoD 4: detector not vacuous ----------------------------------------------------------
 V="$TMP/dv"; mkdir -p "$V/.scripts" "$V/04_Logs/Telemetry"
