@@ -90,7 +90,20 @@ dupes() { find "$@" -maxdepth 1 \( -name '* 2' -o -name '* 2.*' \) 2>/dev/null; 
 D="$(dupes "$REPO_ROOT/.claude/commands" "$REPO_ROOT/tests/acceptance")"
 [ -z "$D" ] && pass "6: no ' 2' duplicates" || fail "6: no ' 2' duplicates: $D"
 
+# --- (G) no tracked .last_err; acceptance .last_err residue is ignored ([[Git flow G - untrack the stray last_err file and ignore test residue]])
+TRACKED_LE="$(git -C "$REPO_ROOT" ls-files | grep -E '(^|/)\.last_err$')"
+[ -z "$TRACKED_LE" ] && pass "G1: no .last_err file is tracked" || fail "G1: no .last_err file is tracked: $TRACKED_LE"
+git -C "$REPO_ROOT" check-ignore -q --no-index tests/acceptance/Any_Task_Folder/.last_err && pass "G2: .last_err under tests/acceptance/ is ignored" || fail "G2: .last_err under tests/acceptance/ is ignored"
+# Whether a .gitignore copy ignores a sample acceptance .last_err, checked in a throw-away repo.
+ignores_last_err() {
+  local r="$TMP/ign_$2"; mkdir -p "$r" && git -C "$r" init -q && cp "$1" "$r/.gitignore"
+  git -C "$r" check-ignore -q --no-index tests/acceptance/Any_Task_Folder/.last_err
+}
+
 # --- RED controls: the checks fail on tampered copies -------------------------------
+grep -vF 'tests/acceptance/**/.last_err' "$REPO_ROOT/.gitignore" > "$TMP/gi_red"
+ignores_last_err "$TMP/gi_red" red && fail "RED G2: a removed ignore rule is detected" || pass "RED G2: a removed ignore rule is detected"
+ignores_last_err "$REPO_ROOT/.gitignore" green && pass "G2: the ignore rule works in a fresh repo" || fail "G2: the ignore rule works in a fresh repo"
 sed 's/adds an \\`Orchestrator run:\\` body line/adds an `Orchestrator run:` body line/' "$CT" > "$TMP/ct_red.sh"
 [ "$(usage_noise "$TMP/ct_red.sh")" != 0 ] && pass "RED 1: unescaped backticks in usage are detected" || fail "RED 1: unescaped backticks in usage are detected"
 sed 's/with two carve-outs\./with one carve-out./' "$TR" > "$TMP/tr_red.md"

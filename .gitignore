@@ -155,3 +155,5 @@ __pycache__/
 04_Logs/Telemetry/.write_failures.log
 # codemap_refresh.sh skips a tracked CODEMAP.md; it is a local-only map.
 /CODEMAP.md
+# Acceptance run_all.sh scripts write .last_err during a run and delete it at the end.
+tests/acceptance/**/.last_err
