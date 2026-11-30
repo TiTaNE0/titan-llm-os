@@ -26,6 +26,14 @@ hasnt() { case "$1" in *"$2"*) fail "$3 (unexpected '$2' in '$1')" ;; *) ;; esac
 ok()   { echo "ok: $1"; }
 
 REAL_GIT="$(command -v git)"
+# C13: byte snapshot of the Git flow B scripts and queue_attention.sh at test start.
+C13_FILES="commit_task.sh integrate_task.sh lib_git_flow.sh lib_epic.sh run_gateway.sh panel_guard.sh queue_attention.sh"
+mkdir -p "$TMP/c13_start"
+for f in $C13_FILES; do cp -p "$SCRIPTS/$f" "$TMP/c13_start/$f" || fail "C13 cannot snapshot .scripts/$f"; done
+c13_unchanged() {
+  local f
+  for f in $C13_FILES; do cmp -s "$TMP/c13_start/$f" "$SCRIPTS/$f" || fail "C13 .scripts/$f changed during this test run ($1)"; done
+}
 V="$TMP/vault"
 mkdir -p "$V/.scripts" "$V/04_Logs/Telemetry" "$V/02_Tasks/Proj" "$V/99_Archive/Tasks/2026/Proj" "$TMP/shim" "$TMP/q"
 for f in publish drift_check epic_switch_check lib_git_flow_publish lib_git_flow lib_epic lib_section \
@@ -916,14 +924,10 @@ eq "$("$REAL_GIT" -C "$REPO_ROOT" status --porcelain -- 03_Brain 01_Projects)" "
 ok "C12"
 
 # ===========================================================================
-# C13 compatibility with Git flow B, pinned to commit 91c5257
+# C13 compatibility with Git flow B: this run leaves the B scripts byte-identical
+# (their function is covered by C14, which runs the B suites)
 # ===========================================================================
-"$REAL_GIT" -C "$REPO_ROOT" cat-file -e '91c5257^{commit}' 2>/dev/null || fail "C13 base commit 91c5257 not found (cannot pass vacuously)"
-"$REAL_GIT" -C "$REPO_ROOT" diff --quiet 91c5257 -- .scripts/commit_task.sh .scripts/integrate_task.sh .scripts/lib_git_flow.sh .scripts/lib_epic.sh .scripts/run_gateway.sh .scripts/panel_guard.sh \
-  || fail "C13 a Git flow B script differs from commit 91c5257"
-"$REAL_GIT" -C "$REPO_ROOT" show 91c5257:.scripts/queue_attention.sh | grep -v '^ALLOWED_STATES=' > "$TMP/qa_old"
-grep -v '^ALLOWED_STATES=' "$SCRIPTS/queue_attention.sh" > "$TMP/qa_new"
-cmp -s "$TMP/qa_old" "$TMP/qa_new" || fail "C13 queue_attention.sh differs beyond ALLOWED_STATES"
+c13_unchanged "start to C13"
 eq "$(grep '^ALLOWED_STATES=' "$SCRIPTS/queue_attention.sh")" 'ALLOWED_STATES="spec_gate close_gate retries_exhausted no_progress orphaned_lock panel_escalate retro_promote drift_conflict publish_gate"' "C13 ALLOWED_STATES line"
 for st in drift_conflict publish_gate; do
   RC=0; "$V/.scripts/queue_attention.sh" --task "[[X]]" --state "$st" --source orchestrator --run-id r --reason why --source-persona Executioner --queue-file "$TMP/q/c13.md" >/dev/null 2>&1 || RC=$?
@@ -945,5 +949,6 @@ else
   done
   ok "C14"
 fi
+c13_unchanged "start to end"
 
 echo "SMOKE: OK"

@@ -989,7 +989,8 @@ RUNID_PARSE="$(grep -n -- '`--run-id <id>`' "$CLOSE" | head -n 1)"
 has "Invocation names ORCH_RUN_ID" "$(sed -n 1,60p "$CLOSE")" 'ORCH_RUN_ID'
 hasnt "close_task.md has no stale 'user-triggered only'" "$(cat "$CLOSE")" "user-triggered only"
 hasnt "no push/merge instruction in close_task.md executable blocks" "$(awk '/^[[:space:]]*```/{f=!f;next} f' "$CLOSE" | grep -E 'git (push|merge)' || true)" "git"
-has "Reminders: never push or merge" "$(cat "$CLOSE")" "Never push, never merge"
+has "Reminders: never push or merge" "$(cat "$CLOSE")" "a close pushes nothing except the opt-in epic-branch backup"
+has "Reminders: never push or merge" "$(cat "$CLOSE")" "never push, never merge by hand"
 has "Step 10 confirmation reports the commit" "$(sed -n '/^## Step 10/,$p' "$CLOSE")" "Committed"
 RC=0; ( cd "$KIT" && /bin/bash tests/test_no_inline_mutations.sh >/dev/null 2>&1 ) || RC=$?
 eq "kit regression: test_no_inline_mutations.sh" "$RC" "0"
@@ -1007,7 +1008,7 @@ hasnt "no other place auto-invokes /close_task --run-id" "$EXEC_OUTSIDE14" "/clo
 
 S4T="$(sed -n '/^## Step 4 /,/^## Step 5 /p' "$TICK")"
 has "DoD5: orchestrator_tick Step 4 mentions commit_task" "$S4T" "commit_task"
-has "DoD5: tick says the commit lands on orch/<run_id>" "$S4T" 'orch/<run_id>'
+has "DoD5: tick says the commit lands on the integration branch" "$S4T" "lands it on the task's integration branch"
 has "DoD5: tick says it happens at the close gate before the status flip" "$S4T" "before the status flip"
 has "DoD5: tick says a refusal escalates close_gate" "$S4T" "close_gate"
 has "tick digest (Step 5) lists the queued close_gate outcome" "$(sed -n '/^## Step 5 /,/^## Step 6 /p' "$TICK")" "queued close_gate"
