@@ -9,8 +9,8 @@
 # Entry line (after resolution):
 #   - [x] [[<task>]] | state: <state> | ... | resolved: <class> | resolved_at: <ISO8601Z> [| note: <text>]
 #
-# Idempotent: if a CHECKED entry with the same task+state+run_id already exists,
-#             exit 0 (no-op). Prevents double-accounting.
+# Idempotent: if no unchecked entry matches but a CHECKED entry with the same
+#             task+state+run_id exists, exit 0 (no-op). Prevents double-accounting.
 # Persona Gate: Executioner (source-persona arg + persona_check.sh).
 # Telemetry: MANDATORY per Composition Rule 3.
 #
@@ -132,27 +132,25 @@ if [[ -n "$NOTE" ]]; then
 fi
 
 # ============================================================================
-# IDEMPOTENCY CHECK: if a CHECKED entry already matches task+state+run_id, no-op.
-# ============================================================================
-if awk '/^## Open/{f=1; next} f' "$QUEUE" \
-     | grep '^- \[x\]' \
-     | grep -F "[[$TASK_NAME]]" \
-     | grep -F "state: $STATE " \
-     | grep -qF "run_id: $RUN_ID "; then
-  echo "no-op: entry already resolved for [[$TASK_NAME]] / $STATE / run $RUN_ID"
-  END_TS_MS=$(($(date +%s) * 1000))
-  "$SCRIPT_DIR/emit_telemetry.sh" resolve_attention success $((END_TS_MS - START_TS_MS)) null "$SOURCE_PERSONA" 2>/dev/null || true
-  exit 0
-fi
-
-# ============================================================================
-# MATCH CHECK: verify an unchecked entry exists before rewriting.
+# MATCH CHECK: an unchecked entry wins, so a re-escalated triple (a checked line
+# above an unchecked one) is still resolved. Only when no unchecked match remains
+# does a CHECKED match make this an idempotent no-op; otherwise E3.
 # ============================================================================
 if ! awk '/^## Open/{f=1; next} f' "$QUEUE" \
        | grep '^- \[ \]' \
        | grep -F "[[$TASK_NAME]]" \
        | grep -F "state: $STATE " \
        | grep -qF "run_id: $RUN_ID "; then
+  if awk '/^## Open/{f=1; next} f' "$QUEUE" \
+       | grep '^- \[x\]' \
+       | grep -F "[[$TASK_NAME]]" \
+       | grep -F "state: $STATE " \
+       | grep -qF "run_id: $RUN_ID "; then
+    echo "no-op: entry already resolved for [[$TASK_NAME]] / $STATE / run $RUN_ID"
+    END_TS_MS=$(($(date +%s) * 1000))
+    "$SCRIPT_DIR/emit_telemetry.sh" resolve_attention success $((END_TS_MS - START_TS_MS)) null "$SOURCE_PERSONA" 2>/dev/null || true
+    exit 0
+  fi
   echo "E3: no open entry found for [[$TASK_NAME]] / state: $STATE / run_id: $RUN_ID" >&2
   emit_err E3
   exit 3
