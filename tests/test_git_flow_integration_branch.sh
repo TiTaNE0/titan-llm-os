@@ -34,8 +34,8 @@ for f in commit_task integrate_task lib_epic lib_git_flow lib_section persona_ch
 done
 chmod +x "$V/.scripts/"*.sh
 write_state() {
-  printf '{\n  "persona": "%s",\n  "session_id": "gf",\n  "started_at": "2026-11-30T00:00:00Z",\n  "agent_surface": "test"\n}\n' "$1" > "$1.state.tmp"
-  mv "$1.state.tmp" "$2/.session_state.json"
+  printf '{\n  "persona": "%s",\n  "session_id": "gf",\n  "started_at": "2026-11-30T00:00:00Z",\n  "agent_surface": "test"\n}\n' "$1" > "$2/.session_state.tmp"
+  mv "$2/.session_state.tmp" "$2/.session_state.json"
 }
 write_state Executioner "$V"
 
@@ -265,7 +265,10 @@ printf 'work\n' >> "$R/x.txt"
 # (i) RED: the newest commit of commit_task.sh that does not reference lib_git_flow.sh
 PRE=""
 while IFS= read -r c; do
-  if ! "$REAL_GIT" -C "$REPO_ROOT" show "$c:.scripts/commit_task.sh" | grep -q 'lib_git_flow.sh'; then PRE="$c"; break; fi
+  # No pipe into grep -q: under pipefail git show takes SIGPIPE (141) when grep exits on its first
+  # match, which made the newest (post-B) commit look like a pre-B one.
+  src="$("$REAL_GIT" -C "$REPO_ROOT" show "$c:.scripts/commit_task.sh")"
+  if [[ "$src" != *lib_git_flow.sh* ]]; then PRE="$c"; break; fi
 done < <("$REAL_GIT" -C "$REPO_ROOT" log --format=%H -- .scripts/commit_task.sh)
 [[ -n "$PRE" ]] || fail "G5 RED: no pre-B commit of commit_task.sh found in the vault history"
 PREV="$TMP/prevault"; mkdir -p "$PREV/.scripts" "$PREV/04_Logs/Telemetry" "$PREV/02_Tasks/Proj"
