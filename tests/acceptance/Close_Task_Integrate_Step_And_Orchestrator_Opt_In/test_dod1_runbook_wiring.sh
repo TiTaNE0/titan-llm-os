@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# DoD 1 (crit 35-36, 38, 40, 42-44): ordering, fail-closed, retry route, no rebuild.
+# DoD 1 (crit 35-36, 38, 40, 42-44): ordering, fail-closed, no retry route, no rebuild.
+# Git flow E (2026-11-30): the opt-in key and the integrate-retry route (Step 4a) are
+# retired; their assertions now pin the new contract (every staging close runs the
+# local check; no retry route in close_task, execute_task or the tick).
 source "$(dirname "${BASH_SOURCE[0]}")/_lib.sh"
 CT="$(cat "$CLOSE")"
 S47="$(slice "$CLOSE" '^## Step 4\.7 ' '^## Step 5 ')"
@@ -18,40 +21,39 @@ in=$(fenced_lineno "$CLOSE" integrate_task.sh)
 # crit 36 fail-closed
 for p in 'do not run Steps 5-10' 'in_progress' 'HALT' '--state close_gate' 'integrate_task E'; do has "4.7 contains $p" "$S47" "$p"; done
 # crit 38/40/43
-has "missing key counts as empty" "$S47" 'a missing key counts as empty'
+hasnt "4.7 reads no opt-in key" "$S47" 'auto_integrate_projects'
+has "4.7 runs for every staging close" "$S47" 'every close of a staging project runs the check, human or Orchestrator'
 has "source-persona" "$S47" '--source-persona Executioner'
 has "allow-missing-branch expansion" "$S47" '${IT_ALLOW:+--allow-missing-branch}'
 has "route on rc only" "$S47" 'on `$IT_RC` only'
-for p in IR_RC .integrate_retry panel_guard.sh 'integrate retry pending'; do has "4.7 contains $p" "$S47" "$p"; done
+for p in IR_RC .integrate_retry panel_guard.sh 'integrate retry pending'; do hasnt "4.7 lacks $p" "$S47" "$p"; done
 hasnt "no task_owner.sh in close_task" "$CT" task_owner.sh
 S10="$(slice "$CLOSE" '^## Step 10 ' '^## Error handling')"
 has "Step 10 Integrated" "$S10" Integrated; has "Step 10 Committed" "$S10" Committed
 has "HARD RULE lists integrate_task.sh" "$(slice "$CLOSE" '^## HARD RULE' '^## Invocation')" integrate_task.sh
-has "Invocation mentions Step 4a" "$(slice "$CLOSE" '^## Invocation' '^## Step 1 ')" 'Step 4a'
+hasnt "Invocation names no Step 4a caller" "$(slice "$CLOSE" '^## Invocation' '^## Step 1 ')" 'Step 4a'
 # tick
-T4="$(slice "$TICK" '^## Step 4 ' '^### Step 4a')"
-r=$(printf '%s\n' "$T4" | grep -n '\.integrate_retry' | head -1 | cut -d: -f1)
-g=$(printf '%s\n' "$T4" | grep -n -- '--state-file .vault_link/04_Logs/Orchestrator/.dispatched.' | head -1 | cut -d: -f1)
-[ -n "$r" ] && [ -n "$g" ] && [ "$r" -lt "$g" ] && pass "tick: .integrate_retry check precedes .dispatched guard" || fail "tick route order ($r vs $g)"
+T4="$(slice "$TICK" '^## Step 4 ' '^### Step 4b')"
+hasnt "tick Step 4 has no .integrate_retry route" "$T4" '.integrate_retry'
+has "tick Step 4 keeps the .dispatched guard" "$T4" '--state-file .vault_link/04_Logs/Orchestrator/.dispatched.'
 S4A="$(slice "$TICK" '^### Step 4a' '^### Step 4b')"
-[ -n "$S4A" ] || fail "Step 4a exists"
-has "4a invokes close only" "$S4A" '/close_task [[<task>]] --run-id'
-has "4a own guard" "$S4A" '.integrate_dispatched.'
-has "4a stamps owner" "$S4A" task_owner.sh
-hasnt "4a no execute_task" "$S4A" '/execute_task [['
-has "4a before 4b" "$(grep -n '^### Step 4' "$TICK" | cut -d: -f2 | tr '\n' '|')" 'Step 4a'
+[ -z "$S4A" ] && pass "no Step 4a section" || fail "Step 4a section still present"
+hasnt "no close-only retry guard" "$(cat "$TICK")" '.integrate_dispatched.'
+hasnt "no Step 4a heading" "$(grep -n '^### Step 4' "$TICK" | cut -d: -f2 | tr '\n' '|')" 'Step 4a'
 S14="$(slice "$EXEC" '^## Step 14' '^## Step 15')"
-has "exec Step 14 outcome" "$S14" 'integrate retry pending'
+hasnt "exec Step 14 has no retry outcome" "$S14" 'integrate retry pending'
+has "exec Step 14 close lands on the integration branch" "$S14" 'lands it locally as one commit on the task'"'"'s integration branch'
 S16="$(slice "$EXEC" '^## Step 16' '^## Step 17|^## Reminders|^## Error')"
-has "exec Step 16 outcome" "$S16" 'integrate retry pending'
+hasnt "exec Step 16 has no retry outcome" "$S16" 'integrate retry pending'
 has "exec Step 16 pin kept" "$S16" '| queued no_progress>'
 S5="$(slice "$TICK" '^## Step 5 ' '^## Step 6')"
-has "tick Step 5 outcome" "$S5" 'integrate retry pending'
-has "tick Step 5 no stop line" "$S5" 'no `stop:` line'
+hasnt "tick Step 5 has no retry outcome" "$S5" 'integrate retry pending'
+has "tick Step 5 outcome set" "$S5" '<outcome: queued spec_gate | queued close_gate | closed | skipped>'
 # crit 44
 TK="$(cat "$TICK")"
 has "no resume shortcut kept" "$TK" 'There is no resume-at-gateway shortcut'
-has "shortcut exception" "$TK" 'except the integrate-retry route (Step 4a)'
+has "every resume rebuilds" "$TK" 'every resume rebuilds from Step 1'
+hasnt "no integrate-retry exception" "$TK" 'integrate-retry route'
 for s in integrate_task.sh commit_task.sh; do
   [ -z "$(fenced "$TICK" | grep -F "$s")" ] && pass "tick has no fenced $s" || fail "tick fenced $s"
 done
