@@ -20,10 +20,13 @@
 # existing task file use low|medium|high. This atom honors the de-facto enum
 # (low|medium|high); the `med` typo in the contract should be fixed via /graduate.
 #
+# Epic (Git flow rule 2): --epic is required; an open epic task title of the same project
+# (02_Tasks/<project>/<title>.md with type: epic) or the explicit value none.
+#
 # Exit codes:
 #   0  success
 #   1  project passport missing in 01_Projects/ (E1)
-#   3  missing/invalid args OR title collision in 02_Tasks/ or 99_Archive/ (E3)
+#   3  missing/invalid args (incl. --epic) OR title collision in 02_Tasks/ or 99_Archive/ (E3)
 #   4  source_persona != Executioner OR live persona != Executioner (E4)
 
 set -euo pipefail
@@ -32,12 +35,14 @@ ALLOWED_PRIORITIES="low medium high"
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") --title <name> --project <name> --priority <enum> --source-persona <name>
+Usage: $(basename "$0") --title <name> --project <name> --priority <enum> --epic <epic|none> --source-persona <name>
 
 Required:
   --title <name>             Task title (also the .md basename; must be globally unique)
   --project <name>           Project key — must have a passport at 01_Projects/<name>.md
   --priority <enum>          $ALLOWED_PRIORITIES
+  --epic <title|[[title]]|none>
+                             Open epic task of this project (type: epic in 02_Tasks/<project>/), or none
   --source-persona <name>    Caller-claimed persona (must be Executioner)
 
 Optional:
@@ -57,6 +62,7 @@ PROJECT=""
 PRIORITY=""
 SOURCE_PERSONA=""
 OBJECTIVE=""
+EPIC=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -65,6 +71,7 @@ while [[ $# -gt 0 ]]; do
     --priority)       PRIORITY="$2"; shift 2 ;;
     --source-persona) SOURCE_PERSONA="$2"; shift 2 ;;
     --objective)      OBJECTIVE="$2"; shift 2 ;;
+    --epic)           EPIC="$2"; shift 2 ;;
     -h|--help)        usage; exit 0 ;;
     *)                echo "Unknown arg: $1" >&2; usage >&2; exit 3 ;;
   esac
@@ -73,6 +80,8 @@ done
 START_TS_MS=$(($(date +%s) * 1000))
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 VAULT_DIR="$(dirname "$SCRIPT_DIR")"
+# shellcheck source=lib_epic.sh
+source "$SCRIPT_DIR/lib_epic.sh"
 
 emit_err() {
   local end=$(($(date +%s) * 1000))
@@ -81,6 +90,10 @@ emit_err() {
 
 if [[ -z "$TITLE" || -z "$PROJECT" || -z "$PRIORITY" || -z "$SOURCE_PERSONA" ]]; then
   echo "E3: missing required arg" >&2; usage >&2; emit_err E3; exit 3
+fi
+
+if [[ -z "$EPIC" ]]; then
+  echo "E3: missing required arg --epic (an open epic task title of this project, or none)" >&2; usage >&2; emit_err E3; exit 3
 fi
 
 validate_priority() {
@@ -121,6 +134,17 @@ if [[ ! -f "$PASSPORT" ]]; then
   exit 1
 fi
 
+# Pre-condition: --epic is none or an open type: epic task in the same project folder.
+EPIC_NORM="$(epic_norm "$EPIC")"
+epic_rc=0
+epic_check "$VAULT_DIR/02_Tasks/$PROJECT" "$EPIC_NORM" || epic_rc=$?
+if [[ "$epic_rc" -ne 0 ]]; then
+  echo "E3: invalid --epic '$EPIC': not none and not an open epic task (type: epic) in 02_Tasks/$PROJECT/" >&2
+  emit_err E3
+  exit 3
+fi
+if [[ "$EPIC_NORM" == "none" ]]; then EPIC_LINE="epic: none"; else EPIC_LINE="epic: [[$EPIC_NORM]]"; fi
+
 # Pre-condition: title must be globally unique across live AND archived tasks.
 # Wiki-links resolve by basename, so a collision anywhere is a hard refusal.
 COLLISION="$(find "$VAULT_DIR/02_Tasks" "$VAULT_DIR/99_Archive/Tasks" -name "$TITLE.md" 2>/dev/null | head -1 || true)"
@@ -148,7 +172,7 @@ TODAY="$(date +%F)"
 # agent-populated section bodies are copied verbatim (blockquote+anchor =
 # present-and-empty per grep_section.sh semantics).
 TMP_FILE="$(mktemp "$TASK_DIR/.create_task.XXXXXX")"
-trap 'rm -f "$TMP_FILE"' EXIT
+trap 'rm -f "$TMP_FILE" "$TMP_FILE.epic"' EXIT
 
 sed \
   -e "s|^project: \[\[Project_Name\]\]|project: [[$PROJECT]]|" \
@@ -157,6 +181,16 @@ sed \
   -e "s|^type: task.*|type: task|" \
   -e "s|{{title}}|$TITLE|g" \
   "$TEMPLATE" > "$TMP_FILE"
+
+if ! grep -qxF 'epic: {{epic}}' "$TMP_FILE"; then
+  echo "E1: task template has no 'epic: {{epic}}' line" >&2
+  emit_err E1
+  exit 1
+fi
+awk -v line="$EPIC_LINE" '
+  $0 == "epic: {{epic}}" { print line; next }
+  { print }
+' "$TMP_FILE" > "$TMP_FILE.epic" && mv "$TMP_FILE.epic" "$TMP_FILE"
 
 # Optional: replace the Declarative Objective placeholder with a real objective.
 # awk -v carries arbitrary text safely (no sed metachar hazards). Back-compatible:

@@ -4,6 +4,7 @@ status: todo
 priority: medium
 created: {{date}}
 type: task    # or `bug` — bug tasks REQUIRE a regression-test entry in Implementation Plan
+epic: {{epic}}
 ---
 
 # ⚡ Task: {{title}}

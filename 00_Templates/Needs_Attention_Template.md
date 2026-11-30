@@ -23,7 +23,7 @@ After resolution by `resolve_attention.sh`, the line is flipped and extended in 
 ```
 
 - **task** — wiki-link to the blocked task.
-- **state** — `spec_gate | close_gate | retries_exhausted | no_progress | orphaned_lock | panel_escalate | retro_promote`
+- **state** — `spec_gate | close_gate | retries_exhausted | no_progress | orphaned_lock | panel_escalate | retro_promote | drift_conflict | publish_gate`
 - **source** — `orchestrator | pm_reviewer | failure_panel`
 - **run_id** — the run that raised it (`null` if outside a run).
 - **queued** — ISO-8601 UTC timestamp (stamped by the atom).

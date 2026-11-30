@@ -65,10 +65,11 @@ The 6-step ritual to keep the OS coherent:
 ### Task Lifecycle
 | Macro | Purpose |
 |-------|---------|
-| `/new_task [Title] for [[Project]]` | Create task, append to Todo, **HALT** for review |
+| `/new_task [Title] for [[Project]] epic [[Epic]]` or `epic none` | Create task (epic argument required), append to Todo, **HALT** for review |
 | `/execute_task [[Name]] [--refresh]` | Drive the 7-agent kit chain (research → spec → build → test → validate) on a vault-aware project. HALTs at spec gate and at close gate. Executioner-only. |
-| `/close_task [Task_Name]` | Populate completion summary, archive, update Kanban, log |
+| `/close_task [Task_Name]` | Commit the task as one commit on its integration branch (no push), populate summary, archive, update Kanban, log |
 | `/orchestrator_tick` (via `/loop`) | One autonomous loop tick: fetch → dispatch → gates (rubric + PM-reviewer, auto-close) → report → exit. Orchestrator persona; subscription `/loop` host; no `claude -p`. |
+| `/publish epic [[Epic]]`, `/publish tail`, `/publish cleanup [[Epic]]` | Publish a closed epic or the staging tail (merge, full gateway, push, PR to the default branch; never merges a PR), or clean up a published epic. Explicit only, never part of a tick. Executioner. |
 | `/archive_done` | Bulk-move all `status: done` tasks to `99_Archive/` |
 | `/trace [topic]` | Chronological evolution across Projects → Brain → Logs → Archive |
 

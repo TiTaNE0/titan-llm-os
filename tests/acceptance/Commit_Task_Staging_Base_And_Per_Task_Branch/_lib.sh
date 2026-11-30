@@ -14,14 +14,14 @@ finish() { [ "$FAILED" -eq 0 ] && { echo PASS; exit 0; }; echo FAILED >&2; exit 
 
 V="$TMP/vault"; S="$V/.scripts"
 mkdir -p "$S" "$V/04_Logs/Telemetry" "$V/02_Tasks/P"
-cp "$VAULT"/.scripts/{commit_task,lib_section,persona_check,emit_telemetry}.sh "$S/"
+cp "$VAULT"/.scripts/{commit_task,lib_section,lib_epic,lib_git_flow,persona_check,emit_telemetry}.sh "$S/"
 printf '{\n  "persona": "Executioner",\n  "session_id": "acc",\n  "started_at": "2026-11-09T00:00:00Z",\n  "agent_surface": "test"\n}\n' > "$V/.session_state.json"
 
-# mk_task <Name> <file>: task whose Spec lists exactly one file.
+# mk_task <Name> <file> [epic]: task whose Spec lists exactly one file; epic defaults to none.
 mk_task() {
-  printf -- '---\nproject: [[P]]\nstatus: in_progress\ntype: task\n---\n# Task: %s\n\n## 📐 Spec\n<!-- write_task_section section=spec -->\n\n## Spec: %s\n\n### Files touched\n- [EDIT] `%s`\n\n## ✅ Validator Report\n' "$1" "$1" "$2" > "$V/02_Tasks/P/$1.md"
+  printf -- '---\nproject: [[P]]\nepic: %s\nstatus: in_progress\ntype: task\n---\n# Task: %s\n\n## 📐 Spec\n<!-- write_task_section section=spec -->\n\n## Spec: %s\n\n### Files touched\n- [EDIT] `%s`\n\n## ✅ Validator Report\n' "${3:-none}" "$1" "$1" "$2" > "$V/02_Tasks/P/$1.md"
 }
-mk_task T_One a.txt; mk_task T_Two c.txt; mk_task T_Three d.txt
+mk_task T_One a.txt; mk_task T_Two c.txt; mk_task T_Three d.txt; mk_task T_Epic a.txt '[[Epic - Sandbox]]'
 
 # mk_repo <dir> [remote]
 mk_repo() {

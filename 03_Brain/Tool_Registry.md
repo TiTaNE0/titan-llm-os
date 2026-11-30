@@ -9,14 +9,14 @@ This is the canonical list of atomic operations available to any macro. Adding a
 ## Tool Manifest
 
 ### `create_task`
-- **Inputs:** `title: str`, `project: str`, `priority: enum[low,medium,high]`, `source_persona: str`, `objective: str` *(optional — populates `§ Declarative Objective`; placeholder kept if omitted; added 2026-06-17 via [[Task_Contract_Population_And_Guard]])*
+- **Inputs:** `title: str`, `project: str`, `priority: enum[low,medium,high]`, `source_persona: str`, `objective: str` *(optional — populates `§ Declarative Objective`; placeholder kept if omitted; added 2026-06-17 via [[Task_Contract_Population_And_Guard]])*, `epic: str` *(required: an open epic task title of the project, `[[title]]`, or `none`; written as the `epic:` frontmatter line)*
 - **Outputs:** Path to created file in `02_Tasks/<project>/`
 - **Pre-conditions:** Project passport exists at `01_Projects/<project>.md`; no existing task with same title in `02_Tasks/` OR `99_Archive/Tasks/` (wiki-links resolve by basename — uniqueness is global)
-- **Errors:** E1 if project passport missing; E3 if title collides (live or archived) or args invalid; E4 if persona ≠ Executioner
+- **Errors:** E1 if project passport missing, or the template has no `epic: {{epic}}` line; E3 if title collides (live or archived) or args invalid, or `--epic` is missing, empty, contains `/`, or is not `none` or an open `type: epic` task in `02_Tasks/<project>/`; E4 if persona ≠ Executioner
 - **Idempotent:** ❌ (write-once)
 - **Persona Gate:** Executioner (source-persona arg + `persona_check.sh`)
 - **Script:** `.vault_link/.scripts/create_task.sh`
-- *(Implemented 2026-06-14 by [[Orchestrator_A1_Create_Task_Atom]] — the Phase 0 contract was registered but never built. Priority enum corrected `med` → `medium` to match `Task_Template`, the `/new_task` macro, and all existing tasks; ratified via /graduate 2026-06-15 Phase B.)*
+- *(Implemented 2026-06-14 by [[Orchestrator_A1_Create_Task_Atom]] — the Phase 0 contract was registered but never built. Priority enum corrected `med` → `medium` to match `Task_Template`, the `/new_task` macro, and all existing tasks; ratified via /graduate 2026-06-15 Phase B.)* *(Mandatory `epic` argument built by [[Git flow A - mandatory epic field on every task]]; amended via /graduate 2026-11-30 by [[Git flow E - graduate the epic branch model into the kernel]]; approval delegated by operator.)*
 
 ---
 
@@ -191,12 +191,12 @@ This is the canonical list of atomic operations available to any macro. Adding a
 
 ### `task_contract_check`
 - **Inputs:** `--task-path <abs>`
-- **Outputs:** Refuses to execute a task whose header contract is still template placeholders. Checks `§ Declarative Objective`, `§ Definition of Done`, `§ Verification Gateway` for the exact `Task_Template` placeholder LINES (whole-line match — prose that merely mentions the strings is not a false positive).
-- **Errors:** exit 0 authored ("CONTRACT: OK"); exit 3 a placeholder remains (names the section on stderr); E2 bad args / file missing.
+- **Outputs:** Refuses to execute a task whose header contract is still template placeholders. Checks `§ Declarative Objective`, `§ Definition of Done`, `§ Verification Gateway` for the exact `Task_Template` placeholder LINES (whole-line match — prose that merely mentions the strings is not a false positive). It also refuses a frontmatter `epic` field that is missing, empty, still `{{epic}}`, or neither `none` nor an open epic task of the same project folder (§ 1.3 Git flow rule 2); one `CONTRACT FAIL` line per failure, all failures printed.
+- **Errors:** exit 0 authored ("CONTRACT: OK"); exit 3 a placeholder remains or the epic field is invalid (names the section or field on stderr); E2 bad args / file missing.
 - **Idempotent:** ✅ (read-only). **Persona Gate:** any. **Telemetry:** none (read-only per Composition Rule 4).
 - **Called by:** `/execute_task` Step 5.5 (pre-research guard); the Orchestrator tick routes a failure to `queue_attention`.
 - **Script:** `.vault_link/.scripts/task_contract_check.sh`
-- *(Added 2026-06-17 by [[Task_Contract_Population_And_Guard]]; registered via /graduate. Companion change: `create_task` gained optional `--objective` to populate `§ Declarative Objective` at creation.)*
+- *(Added 2026-06-17 by [[Task_Contract_Population_And_Guard]]; registered via /graduate. Companion change: `create_task` gained optional `--objective` to populate `§ Declarative Objective` at creation.)* *(Epic-field check built by [[Git flow A - mandatory epic field on every task]]; amended via /graduate 2026-11-30 by [[Git flow E - graduate the epic branch model into the kernel]]; approval delegated by operator.)*
 
 ---
 
@@ -322,7 +322,7 @@ This is the canonical list of atomic operations available to any macro. Adding a
 
 ### `queue_attention`
 - **Inputs:** `--task <[[Name]]|Name>` `--state <enum>` `--source <enum>` `--run-id <id>` `--reason <text>` `--source-persona <name>` `[--queue-file <path>]`
-  - `state` ∈ `{ spec_gate, close_gate, retries_exhausted, no_progress, orphaned_lock, panel_escalate }`
+  - `state` ∈ `{ spec_gate, close_gate, retries_exhausted, no_progress, orphaned_lock, panel_escalate, retro_promote, drift_conflict, publish_gate }` *(`retro_promote` listed and `drift_conflict` / `publish_gate` added via /graduate 2026-11-30 by [[Git flow E - graduate the epic branch model into the kernel]]; approval delegated by operator.)*
   - `source` ∈ `{ orchestrator, pm_reviewer, failure_panel }`
 - **Outputs:** Appends ONE entry line under `## Open` in `Needs_Attention.md` (vault root; seeded from `00_Templates/Needs_Attention_Template.md` if absent). Atomic (mktemp + mv). Line format: `- [ ] [[<task>]] | state: <s> | source: <src> | run_id: <id> | queued: <ISO> | reason: <text>` (aligns with [[Orchestrator_PRD_v2]] § 5).
 - **Pre-conditions:** Queue parent dir exists; `source_persona` arg == live persona (Executioner)
@@ -362,7 +362,7 @@ This is the canonical list of atomic operations available to any macro. Adding a
 
 ### `panel_guard`
 - **Inputs:** `--task <name>` `--run-id <id>` `[--state-file <path>]`
-- **Outputs:** Enforces the failure panel convenes at most once per task per run (§4.3). First convene exit 0; repeat exit 3 (escalate, do not re-panel). Also used by `/orchestrator_tick` Step 4 as the once-per-run dispatch guard (`--state-file 04_Logs/Orchestrator/.dispatched.<run_id>`). Also the Orchestrator integrate-transient counter in `/close_task` Step 4.7 (`--state-file 04_Logs/Orchestrator/.integrate_retry`, run-independent: first E5 → 0 = retry next tick, repeat → 3 = escalate `close_gate`) and the once-per-run close-retry guard in `/orchestrator_tick` Step 4a (`.integrate_dispatched.<run_id>`). *(Amended via /graduate 2026-11-25 by [[Graduate_Staging_Integration_Kernel]]; approval delegated to Architect by operator.)*
+- **Outputs:** Enforces the failure panel convenes at most once per task per run (§4.3). First convene exit 0; repeat exit 3 (escalate, do not re-panel). Also used by `/orchestrator_tick` Step 4 as the once-per-run dispatch guard (`--state-file 04_Logs/Orchestrator/.dispatched.<run_id>`). Also the once-only repair-round and conflict-attempt budget of `publish` (`--state-file 04_Logs/Orchestrator/.publish_repair` and `.publish_conflict`, § 1.3 Git flow rule 7). *(Amended via /graduate 2026-11-30 by [[Git flow E - graduate the epic branch model into the kernel]]; approval delegated by operator.)*
 - **Errors:** E2 bad args.
 - **Idempotent:** ❌ (records convene state). **Persona Gate:** any. **Telemetry:** none.
 - **Script:** `.vault_link/.scripts/panel_guard.sh`
@@ -418,30 +418,96 @@ This is the canonical list of atomic operations available to any macro. Adding a
 ---
 
 ### `commit_task`
-- **Inputs:** `--task-path <path>` `--source-persona <name>` `[--run-id <id>]`
-- **Outputs:** Reads the task's `## Spec` → `### Files touched` block itself, keeps entries inside the cwd's git repo, stages exactly those dirty paths, commits `task(<Project>): <Task_Name>`. Branch: in a staging project (local `staging` or `origin/staging`) `task/<slug>` cut from `staging` (from `origin/staging` when there is no local branch) whatever HEAD is; otherwise `task/<slug>` when HEAD is on the default branch, the current branch elsewhere. `--run-id` → `orch/<run-id>/<slug>`, one branch per task (in a staging project cut from `staging`, or stacked on HEAD when HEAD is already on an `orch/<run-id>/` branch of the same run; else cut from HEAD). New branches never track a remote; staging detection reads local refs only (no fetch). Stdout: `COMMIT_BRANCH=` / `COMMIT_SHA=` / `COMMIT_STAGED=` plus `SKIPPED:` and `WARN_OUT_OF_LIST:` lines (interactive) or `IGNORED: <path> (out-of-list, not committed)` lines (`--run-id`: out-of-list tracked changes are left dirty and never block). Nothing to commit = exit 0, `COMMIT_SHA=none`.
-- **Pre-conditions (all E3, before any git change):** Files touched block with marked entries; HEAD attached and born; no merge / cherry-pick / revert / rebase / sequencer in progress; default branch resolvable (`origin/HEAD`, else exactly one of `main`/`master`) — only for interactive runs in a non-staging project; valid branch name; no existing branch that is a path prefix of, or nested under, the new branch name (e.g. `orch/<run-id>` blocks `orch/<run-id>/<slug>`; E3 names it); nothing staged outside the list.
-- **Errors:** E1 task file missing or cwd not a work tree; E2 git switch/add/commit failed (incl. hooks); E3 precondition refusal; E4 persona.
-- **Side effects:** Switches to the commit branch and stays there (others' out-of-list dirty files go along onto `orch/<run-id>/<slug>`, uncommitted). Under `--run-id`, if switching onto an existing `orch/<run-id>/<slug>`, or onto a new one cut from `staging`, would overwrite others' edits (not on a listed path; that stays E2 naming the paths), the commit is built from a temporary index and the branch ref moved without touching HEAD or the worktree (`NOTE: committed onto ... without switching`). `WARN: swept into commit: <path>` names out-of-list paths a hook or concurrent `git add` put into the commit. Never switches back, pushes, merges, stashes or resets.
-- **Idempotent:** ✅ (re-run with nothing dirty → no-op)
+- **Inputs:** `--task-path <path>` `--source-persona <name>` `[--run-id <id>]` `[--caller-role <role>]`
+- **Outputs:** Reads the task's `## Spec` → `### Files touched` block itself, keeps entries inside the cwd's git repo, stages exactly those dirty paths (plus the acceptance-test ride-along), commits them on the temporary `task/<slug>` cut from the tip of the task's integration branch, then lands that commit as ONE single-parent squash on the integration branch (§ 1.3 Git flow rules 1 and 4) with `Task-Branch:` / `Task-Commit:` trailers. The integration branch is decided by `gf_resolve` from the task's `epic` field and the repo only; an `epic: none` task in a repo without staging keeps its commit on its own `task/<slug>`. `--run-id` only adds an `Orchestrator run:` body line and switches out-of-list reporting to `IGNORED:`; it never chooses a branch. Stdout (exit 0, pinned): `COMMIT_BRANCH=<integration branch|none>` / `COMMIT_SHA=<landed sha|none>` / `COMMIT_STAGED=` / `COMMIT_TESTS=` plus `NOTE:` (`created <integ> from <base> <short>`, `landed pending <branch> onto <integ>`), `SKIPPED:`, `WARN_OUT_OF_LIST:` (interactive) or `IGNORED:` (`--run-id`) lines. Nothing to commit = exit 0, `COMMIT_SHA=none`.
+- **Pre-conditions (all E3, before any git change):** Files touched block with marked entries and no unclosed code fence; HEAD attached and born; no merge / cherry-pick / revert / rebase / sequencer in progress; `epic` field valid; no legacy `orch/<run>/<slug>` branch for the task; base guard: the work sits on the tip of its integration branch (or on the base-branch tip when that branch does not exist yet); integration branch not checked out in another worktree; default branch resolvable when needed (`origin/HEAD`, else exactly one of `main`/`master`); valid branch names and no ref-name conflict; nothing staged outside the list. Each refusal names a remedy.
+- **Errors:** E1 task file missing or cwd not a work tree; E2 switch / add / commit failed before a task commit exists (incl. hooks), or a landing step failed (a re-run finishes it); E3 precondition refusal; E4 persona or worker-class `--caller-role`.
+- **Side effects:** Before the commit, switches to `task/<slug>` cut at the integration tip. After the commit the landing is ref-only (`commit-tree`, compare-and-swap `update-ref`, `symbolic-ref` of HEAD, `branch -D`): no switch, the worktree is untouched, HEAD is left on the integration branch and the temporary branch is deleted. New branches never track a remote. `WARN: swept into commit: <path>` names out-of-list paths a hook or concurrent `git add` put into the commit. Never pushes, fetches, merges, stashes or resets.
+- **Idempotent:** ✅ (a re-run finds the listed paths clean and is a no-op, or lands a pending `task/<slug>` left by a failed landing)
 - **Persona Gate:** Executioner (source-persona arg + `persona_check.sh`)
 - **Telemetry:** MANDATORY (`commit_task` record)
-- **Script:** `.vault_link/.scripts/commit_task.sh`
-- *(Implemented by [[Close_Task_Commit_Step]]; registered via /graduate 2026-11-07. Called by `/close_task` before Populate. Staging base and per-task `orch/<run-id>/<slug>` branches built by [[Commit_Task_Staging_Base_And_Per_Task_Branch]]; amended via /graduate 2026-11-25 by [[Graduate_Staging_Integration_Kernel]], approval delegated to Architect by operator.)*
+- **Script:** `.vault_link/.scripts/commit_task.sh`. Sourced libraries shared by the Git flow atoms: `lib_epic.sh` (epic field parse, open-epic check, `epic_slug`), `lib_git_flow.sh` (integration-branch resolution, ref-only landing, run-chain listing) and `lib_git_flow_publish.sh` (in-memory trial merge, clean-tree check, published marker).
+- *(Implemented by [[Close_Task_Commit_Step]]; registered via /graduate 2026-11-07. Called by `/close_task` before Populate. Integration-branch landing built by [[Git flow B - commit and integrate onto the integration branch]]; amended via /graduate 2026-11-30 by [[Git flow E - graduate the epic branch model into the kernel]]; approval delegated by operator.)*
 
 ---
 
 ### `integrate_task`
-- **Inputs:** `--task-path <path>` `--source-persona <name>` `[--allow-missing-branch]` (cwd = project repo)
-- **Outputs:** Locates the task branch by slug (`task/<slug>` or `orch/<run>/<slug>`, any run id), squashes it onto `staging` as ONE single-parent commit (`task(<Project>): <Task_Name>`, body `Closes [[<Task_Name>]]`, trailers `Task-Branch:` / `Task-Commit: <tip sha>`), pushes `staging`, lands local `staging` (HEAD on it), deletes the task branch, creates or updates the one Release PR staging→default via `gh`. Stdout (exit 0, pinned, in this order): `INTEGRATE_SHA=<short sha|none>` / `INTEGRATE_STATE=integrated|already-integrated|skipped-no-branch` / `INTEGRATE_TASK_BRANCH=<name|none>` / `RELEASE_PR=created|updated|skipped|failed` plus `WARN:` lines. On failure: one `E<n>:` line on stderr, empty stdout.
-- **Pre-conditions (all before any mutation):** HEAD attached and born; no git operation in progress; no modified or staged tracked file (untracked ignored); git ≥ 2.38; `origin` remote with a `staging` branch; local `staging` equal to or behind `origin/staging`; `staging` not checked out in another worktree; exactly one task branch for the slug (none + `--allow-missing-branch` → exit 0 `skipped-no-branch`, nothing touched); the squash changes the tree.
-- **Errors:** E1 task file / work tree; E2 squash conflict or git failure (incl. local landing after a successful push — a re-run finishes); E3 precondition; E4 persona; **E5 transient** (ls-remote / fetch / push failed — nothing local changed, safe to retry; a permanent push rejection also surfaces as E5, so callers bound retries).
-- **Side effects:** Fetches `staging`; builds the squash as objects only (`merge-tree --write-tree` + `commit-tree`); pushes only `<sha>:refs/heads/staging` (never force, never the default branch, hooks honoured); only after the push succeeds moves local `staging` by fast-forward and switches HEAD to it; deletes the task branch after the push and local landing, before the PR step; `gh pr create|edit` only, never `gh pr merge`; gh missing / unauthenticated / failing → `WARN:` and exit 0 (the next integrate rebuilds the PR body from `<default>..staging`).
-- **Idempotent:** ✅ A re-run whose task-branch tip already appears as `Task-Commit:` in `origin/staging` first-parent history makes no commit and no push: it fast-forwards local `staging`, deletes the branch, refreshes the PR, exit 0 (`already-integrated`). `Task-Branch` alone never counts.
+- **Inputs:** `--task-path <path>` `--source-persona <name>` `[--allow-missing-branch]` `[--caller-role <role>]` (cwd = project repo)
+- **Outputs:** Local-only and idempotent. Reports `already-integrated` for a task `commit_task` already landed; lands a leftover or legacy task branch (`task/<slug>` or `orch/<run>/<slug>`) that is based on the integration tip, with HEAD on it, as ONE single-parent squash (`task(<Project>): <Task_Name>`, body `Closes [[<Task_Name>]]`, trailers `Task-Branch:` / `Task-Commit:`). Stdout (exit 0, pinned, in this order): `INTEGRATE_SHA=<short sha|none>` / `INTEGRATE_STATE=integrated|already-integrated|skipped-no-branch` / `INTEGRATE_TASK_BRANCH=<name|none>` / `RELEASE_PR=skipped` (always) plus `WARN:` lines. On failure: one `E<n>:` line on stderr, empty stdout.
+- **Pre-conditions (all before any change):** HEAD attached and born; no git operation in progress; `epic` field valid; at most one candidate branch (none → `already-integrated` from the `Task-Branch` trailer on the integration branch, `skipped-no-branch` with `--allow-missing-branch`, else E3); an `orch/` candidate not on a leftover run-branch chain; integration branch not checked out in another worktree; HEAD on the candidate, which is built on the integration tip; the squash changes the tree.
+- **Errors:** E1 task file / work tree; E2 git plumbing failure at a landing step (a re-run finishes it); E3 precondition; E4 persona or worker-class `--caller-role`. Exit 5 is retired.
+- **Side effects:** Ref-only landing as in `commit_task`; the index and worktree are never touched; the default branch is never merged into. Never fetches, pushes, lists remotes, runs `gh` or touches a PR.
+- **Idempotent:** ✅ keyed on `Task-Commit: <task tip sha>` in the integration branch's first-parent history, or on the task tip being contained in it.
 - **Persona Gate:** Executioner (source-persona arg + `persona_check.sh`)
-- **Telemetry:** MANDATORY (`integrate_task` record; E5 recorded as error class `E5`)
+- **Telemetry:** MANDATORY (`integrate_task` record)
 - **Script:** `.vault_link/.scripts/integrate_task.sh`
-- *(Implemented by [[Integrate_Task_Squash_Atom]]; registered via /graduate 2026-11-25 by [[Graduate_Staging_Integration_Kernel]], approval delegated to Architect by operator. Called by `/close_task` Step 4.7 in staging projects — every interactive close; Orchestrator closes only for `auto_integrate_projects` ([[Close_Task_Integrate_Step_And_Orchestrator_Opt_In]]).)*
+- *(Implemented by [[Integrate_Task_Squash_Atom]]; made local-only by [[Git flow B - commit and integrate onto the integration branch]]. Called by `/close_task` Step 2.6 for every close in a staging project. Amended via /graduate 2026-11-30 by [[Git flow E - graduate the epic branch model into the kernel]]; approval delegated by operator.)*
+
+---
+
+### `publish`
+- **Inputs:** `--mode epic|tail|backup|cleanup` `--source-persona Executioner` plus, per mode: epic `--project <name> --epic <name|[[link]]> [--run-id <id>] [--validated <full epic sha>]`; tail `--project <name> [--run-id <id>]`; backup `--task-path <task.md> [--run-id <id>]`; cleanup `--project <name> --epic <name|[[link]]>`; always optional `[--caller-role <role>] [--queue-file <path>]`. Run from inside the project repo.
+- **Outputs:** § 1.3 Git flow rules 7 to 9. Epic mode: back-merge the base into `epic/<slug>` (merge, never rebase), every gateway of the epic's tasks, then a merge commit into `staging`, push of `staging` and the single Release PR (staging project) or a push of the epic branch and its PR to the default branch (no staging); then the published marker `refs/published/epic/<slug>` and, in a staging project, cleanup. Tail mode: gateways of the standalone commits on local `staging`, push of `staging`, Release PR. Backup mode: pushes the epic branch only when the committed `.vault_project.conf` on the base branch sets `backup_push: on` and `branch_push_starts_build: no`, else `backup-off`. Cleanup mode: deletes the branch of a published epic (no staging: only after its PR is merged). Stdout (exit 0): `PUBLISH_MODE=` / `PUBLISH_STATE=` / `PUBLISH_BRANCH=` / `RELEASE_PR=`, then `GATEWAY:`, `GATEWAY_SKIPPED:` and `NOTE:` lines; every non-zero exit prints one `E<n>: <reason>; <remedy>` line.
+- **Errors (exit codes):** 0 done or no-op; 1 E1 missing; 2 E2 a git or `gh` step failed (an identical re-run finishes it); 3 E3 refusal, nothing changed; 4 E4 persona or worker; 5 red gateway, the repair round is available; 6 merge conflict, the one resolution attempt is available; 7 validator required for a hand-resolved merge; 8 `publish_gate` already queued (the round or attempt is spent, counted with `panel_guard`).
+- **Side effects:** The only script that pushes: `staging` or an `epic/` branch, never forced, never a `+` refspec, never the default branch. `gh pr list|create` only, never merges a PR. Never fetches or rebases. Calls `run_gateway` for every gateway it runs, `panel_guard` to count the repair round and the resolution attempt, and `queue_attention` for `publish_gate` entries (one Needs_Attention write each; Composition Rule 1 second exception). *(Amended via /graduate 2026-11-30 by [[Git flow F - fixes before publication of the epic branch model]]; approval delegated by operator.)*
+- **Idempotent:** ✅ every step is skipped once its effect is present; a re-run resumes at the first unfinished step.
+- **Persona Gate:** Executioner (source-persona arg + `persona_check.sh`)
+- **Telemetry:** MANDATORY (`publish` record; the epic or project name as the task field)
+- **Called by:** `/publish` (epic, tail, cleanup); `/close_task` Step 2.5 (backup).
+- **Script:** `.vault_link/.scripts/publish.sh`
+- *(Built by [[Git flow C - publish command drift check and cleanup]]; registered via /graduate 2026-11-30 by [[Git flow E - graduate the epic branch model into the kernel]]; approval delegated by operator.)*
+
+---
+
+### `drift_check`
+- **Inputs:** `--task-path <task.md>` `[--run-id <id>]` `[--queue-file <path>]`, run from inside the project repo.
+- **Outputs:** § 1.3 Git flow rule 6. For an epic task whose epic branch exists, trial-merges the base branch into it in memory (`merge-tree --write-tree` into a throw-away object directory; git ≥ 2.38). Silent when clean or already up to date; on a conflict queues `drift_conflict` once per base-branch tip and prints one `DRIFT:` line. Anything that stops the check prints `WARN: drift check skipped: <reason>`.
+- **Errors:** none; always exit 0.
+- **Side effects:** none in the project repo (no file, ref, index or object change); one queue entry through `queue_attention`.
+- **Idempotent:** ✅ (dedup on epic, state and base tip, checked or not). **Persona Gate:** any (the queue write is gated inside `queue_attention`). **Telemetry:** none.
+- **Called by:** `/orchestrator_tick` Step 5, before dispatch.
+- **Script:** `.vault_link/.scripts/drift_check.sh`
+- *(Built by [[Git flow C - publish command drift check and cleanup]]; registered via /graduate 2026-11-30 by [[Git flow E - graduate the epic branch model into the kernel]]; approval delegated by operator.)*
+
+---
+
+### `epic_switch_check`
+- **Inputs:** `--task-path <task.md>`, run from inside the project repo.
+- **Outputs:** § 1.3 Git flow rules 3 and 9. Exit 0 prints `SWITCH_TARGET=<branch>` and `SWITCH=<none|needed>`. Refuses (E3, one line with the remedy) a task of a published epic, an invalid epic field, or a needed switch when the tree is not clean (staged, unstaged, or untracked outside the ignore rules). Never switches.
+- **Errors:** E1 task file or work tree missing; E3 refusal.
+- **Idempotent:** ✅ (read-only). **Persona Gate:** any. **Telemetry:** none.
+- **Called by:** `/execute_task` Step 5.7, which performs the switch.
+- **Script:** `.vault_link/.scripts/epic_switch_check.sh`
+- *(Built by [[Git flow C - publish command drift check and cleanup]]; registered via /graduate 2026-11-30 by [[Git flow E - graduate the epic branch model into the kernel]]; approval delegated by operator.)*
+
+---
+
+### `migrate_run_chain`
+- **Inputs:** `--repo <path>` (`--epic <name|[[link]]>` | `--branch epic/<slug>`) `[--tip <branch>]` `[--write --source-persona Executioner]` `[--caller-role <role>]`
+- **Outputs:** Names the tip of a leftover chain of `orch/<run>/<slug>` run branches as the epic branch given explicitly. Dry-run by default (`MODE:` and `PLAN:` lines); `--write` creates or fast-forwards `epic/<slug>`, moves HEAD by `symbolic-ref` when it is on the tip, and deletes the chain members (`DONE:` lines). No commit is created or rewritten. `NOTHING:` when there is no chain.
+- **Errors:** 1 repo missing or not a work tree; 2 git failure while writing; 3 refusal (several tips without `--tip`, diverged epic branch, HEAD on a non-tip member, ref conflict, `--epic none`); 4 persona or worker.
+- **Idempotent:** ✅ **Persona Gate:** Executioner for `--write` (dry run: any). **Telemetry:** MANDATORY with `--write`.
+- **Script:** `.vault_link/.scripts/migrate_run_chain.sh`
+- *(Built by [[Git flow B - commit and integrate onto the integration branch]]; registered via /graduate 2026-11-30 by [[Git flow E - graduate the epic branch model into the kernel]]; approval delegated by operator.)*
+
+---
+
+### `audit_run_chains`
+- **Inputs:** `[--repo <path>]...` `[--search-root <dir>]...` (no argument: the git toplevel of the cwd)
+- **Outputs:** Lists leftover run-branch chains: `REPO:`, `CHAIN:` and `ERROR:` lines, final `AUDIT: repos=<n> chains=<n> errors=<n>`. Exit 0 when there is none, 1 when at least one chain exists, 2 on bad arguments or errors only.
+- **Idempotent:** ✅ (read-only; git read subcommands only, `GIT_OPTIONAL_LOCKS=0`). **Persona Gate:** any. **Telemetry:** none.
+- **Script:** `.vault_link/.scripts/audit_run_chains.sh`
+- *(Built by [[Git flow B - commit and integrate onto the integration branch]]; registered via /graduate 2026-11-30 by [[Git flow E - graduate the epic branch model into the kernel]]; approval delegated by operator.)*
+
+---
+
+### `backfill_epic_field`
+- **Inputs:** `[--confirm --source-persona Executioner]`
+- **Outputs:** One proposal row per `.md` under `02_Tasks/*/` (`add | fill | keep | review | skip`, the value, the derivation) and a `TOTAL` line; writes nothing without `--confirm`. With `--confirm` inserts or fills the `epic` line and retypes an epic-named, referenced `type: task` file to `type: epic`; atomic per file. One-off migration, applied 2026-11-29.
+- **Errors:** 1 a file write failed; 3 bad args or `--confirm` without a persona; 4 persona.
+- **Idempotent:** ✅ (a second confirm changes nothing). **Persona Gate:** Executioner with `--confirm` (dry run: any). **Telemetry:** MANDATORY with `--confirm`.
+- **Script:** `.vault_link/.scripts/backfill_epic_field.sh`
+- *(Built by [[Git flow A - mandatory epic field on every task]]; registered via /graduate 2026-11-30 by [[Git flow E - graduate the epic branch model into the kernel]]; approval delegated by operator.)*
 
 ---
 
@@ -479,9 +545,9 @@ This is the canonical list of atomic operations available to any macro. Adding a
 
 ## Tool Composition Rules
 
-1. **No tool calls another tool — with one carve-out.** Composition happens at the macro layer. **Exception:** `emit_telemetry.sh` is kernel telemetry infrastructure, not a peer atom; any write tool MAY call it solely to self-emit its mandatory telemetry record per Rule 3. No other tool→tool calls are allowed. If you find yourself wanting to compose atoms inside a script, lift the composition to the macro layer instead. Added 2026-05-28 by [[TiTan_Kit_Integration_Phase2]] to legitimize `write_task_section.sh` → `emit_telemetry.sh`; the carve-out is **deliberately narrow** — `emit_telemetry.sh` is the only exempt callee, and only for telemetry.
+1. **No tool calls another tool — with two carve-outs.** Composition happens at the macro layer. **Exception:** `emit_telemetry.sh` is kernel telemetry infrastructure, not a peer atom; any write tool MAY call it solely to self-emit its mandatory telemetry record per Rule 3. **Second exception:** `publish` may call `queue_attention`, `panel_guard` and `run_gateway`, and `drift_check` may call `queue_attention`, because escalating and running the gateway are part of their single resumable contract; each such call is declared in the caller's registry entry. No other tool→tool calls are allowed. If you find yourself wanting to compose atoms inside a script, lift the composition to the macro layer instead. Added 2026-05-28 by [[TiTan_Kit_Integration_Phase2]] to legitimize `write_task_section.sh` → `emit_telemetry.sh`; that first carve-out is **deliberately narrow** — for telemetry, `emit_telemetry.sh` is the only exempt callee. *(Amended via /graduate 2026-11-30 by [[Git flow F - fixes before publication of the epic branch model]]; approval delegated by operator.)*
 2. **Tools must declare side effects** in this file. Hidden side effects are a kernel violation.
-3. **All write tools must produce telemetry** via `emit_telemetry` (per Rule 1 carve-out, this is the one permitted tool→tool call).
+3. **All write tools must produce telemetry** via `emit_telemetry` (per Rule 1 carve-out, the one tool→tool call every write tool may make). *(Amended via /graduate 2026-11-30 by [[Git flow F - fixes before publication of the epic branch model]]; approval delegated by operator.)*
 4. **Read tools never trigger telemetry** (would flood logs). **Exception:** subagent-invoking atoms (`invoke_*`) always emit telemetry, because LLM token cost is itself a side effect worth measuring even when the subagent is read-only.
 5. **Persona-origin guard:** Atoms that accept a `source_persona` argument MUST verify it against the live session persona, not trust caller input. Mismatches are E4 (Permission Denied). This is the only way to prevent a subagent — which inherits the kernel's tool access but not its identity — from impersonating a privileged persona to reach gated vault writes.
 

@@ -43,7 +43,7 @@ SHIM="$TMP/shim"
 GITLOG="$TMP/git_calls.log"
 : > "$GITLOG"
 mkdir -p "$S" "$V/04_Logs/Telemetry" "$V/02_Tasks/Proj" "$SHIM" "$TMP/outside"
-cp "$SCRIPTS/commit_task.sh" "$SCRIPTS/lib_section.sh" "$SCRIPTS/persona_check.sh" "$SCRIPTS/emit_telemetry.sh" "$SCRIPTS/set_task_status.sh" "$S/"
+cp "$SCRIPTS/commit_task.sh" "$SCRIPTS/lib_section.sh" "$SCRIPTS/lib_epic.sh" "$SCRIPTS/lib_git_flow.sh" "$SCRIPTS/persona_check.sh" "$SCRIPTS/emit_telemetry.sh" "$SCRIPTS/set_task_status.sh" "$S/"
 state_persona() {
   printf '{\n  "persona": "%s",\n  "session_id": "acc",\n  "started_at": "2026-06-14T00:00:00Z",\n  "agent_surface": "test"\n}\n' "$1" > "$V/.session_state.json"
 }
@@ -92,7 +92,7 @@ mk_task() {
   local name="$1" f="$V/02_Tasks/Proj/$1.md" blk
   blk="$(sed "s|@OUT@|$TMP/outside|g")"
   {
-    printf -- '---\nproject: [[Proj]]\nstatus: in_progress\n---\n\n# Task: %s\n\n' "$name"
+    printf -- '---\nproject: [[Proj]]\nepic: none\nstatus: in_progress\n---\n\n# Task: %s\n\n' "$name"
     printf '## 🔬 Research Notes\n\n### Files touched\n- [EDIT] `decoy_research.txt`\n\n'
     printf '## 📐 Spec\n> placeholder\n<!-- write_task_section section=spec -->\n\n## Spec: %s\n\n### Summary\nx\n\n### Files touched\n' "$name"
     printf '%s\n' "$blk"
@@ -288,7 +288,7 @@ EOF
 g mv old.txt renamed.txt
 irun Ren_Five --run-id r5
 rc_is "Orchestrator, staged rename, both listed" 0
-eq "on orch branch" "$(cur_branch)" "orch/r5/Ren_Five"
+eq "on the task branch" "$(cur_branch)" "task/Ren_Five"
 eq "both ends committed" "$(committed)" "$(sorted old.txt renamed.txt)"
 
 # ===========================================================================
@@ -404,25 +404,30 @@ echo x >> "$REPO/a.txt"; echo junk > "$REPO/untracked-junk.txt"
 MAIN0="$(head_ref main)"; ORIGIN0="$(origin_state)"
 irun Orch_Remote --run-id run-123
 rc_is "Orchestrator happy path" 0
-eq "on orch/run-123/Orch_Remote" "$(cur_branch)" "orch/run-123/Orch_Remote"
+eq "on task/Orch_Remote (the run id never names a branch)" "$(cur_branch)" "task/Orch_Remote"
 eq "only the listed file committed" "$(committed)" "a.txt"
 eq "main ref unchanged" "$(head_ref main)" "$MAIN0"
 eq "origin byte-identical" "$(origin_state)" "$ORIGIN0"
 eq "untracked out-of-list stays untracked" "$(g status --porcelain=v1 untracked-junk.txt)" "?? untracked-junk.txt"
 hasnt "Orchestrator mode prints no WARN lines" "$OUT" "WARN_OUT_OF_LIST"
 has "commit message carries the run id" "$(g log -1 --format=%B)" "Orchestrator run: run-123"
-eq "orch branch parent is the old main tip" "$(g rev-parse HEAD~1)" "$MAIN0"
+eq "task branch parent is the old main tip" "$(g rev-parse HEAD~1)" "$MAIN0"
 
-# second task, same run: gets its own branch stacked on the first, still no push
+# second task while HEAD is on the first task branch: retired stacking, base guard E3, nothing changed
 mk_task Orch_Second <<'EOF'
 - [EDIT] `c.txt`
 EOF
 echo x >> "$REPO/c.txt"
+settle; S0="$(snap)"
 irun Orch_Second --run-id run-123
-rc_is "second task in the same run" 0
-eq "on orch/run-123/Orch_Second" "$(cur_branch)" "orch/run-123/Orch_Second"
-eq "run has exactly two branches" "$(g for-each-ref --format='%(refname)' refs/heads/orch/run-123/ | wc -l | tr -d ' ')" "2"
-eq "second branch parent is the first task tip" "$(g rev-parse HEAD~1)" "$(head_ref orch/run-123/Orch_Remote)"
+rc_is "second task while HEAD is on the first task branch" 3
+has "base guard message" "$ERR" "not on the tip of its integration branch task/Orch_Second"
+eq "E3: snapshot identical" "$(snap)" "$S0"
+g switch -q main
+irun Orch_Second --run-id run-123
+rc_is "second task after git switch main" 0
+eq "on task/Orch_Second" "$(cur_branch)" "task/Orch_Second"
+eq "second branch is cut from main, not stacked" "$(g rev-parse HEAD~1)" "$MAIN0"
 eq "main ref still unchanged" "$(head_ref main)" "$MAIN0"
 eq "origin still byte-identical" "$(origin_state)" "$ORIGIN0"
 
@@ -439,7 +444,7 @@ rc_is "pre-existing task branch" 0
 eq "switched to the existing branch (no -c)" "$(cur_branch)" "task/Retry_Branch"
 eq "main unchanged" "$(head_ref main)" "$MAIN0"
 
-# existing task branch that conflicts with the dirty tree -> E2, nothing lands anywhere
+# existing diverged task branch while HEAD is on main: base guard E3, nothing lands anywhere
 mk_repo main remote
 mk_task Conflict_Branch <<'EOF'
 - [EDIT] `a.txt`
@@ -447,12 +452,15 @@ EOF
 g switch -q -c task/Conflict_Branch; echo other > "$REPO/a.txt"; g commit -q -am diverge; g switch -q main
 echo mine >> "$REPO/a.txt"
 MAIN0="$(head_ref main)"; TB0="$(head_ref task/Conflict_Branch)"
+settle; S0="$(snap)"
 irun Conflict_Branch
-rc_is "switch to a conflicting existing branch" 2
+rc_is "diverged existing task branch, HEAD on main" 3
+has "base guard message" "$ERR" "not on the tip of its integration branch task/Conflict_Branch"
 eq "main unchanged" "$(head_ref main)" "$MAIN0"
 eq "task branch tip unchanged" "$(head_ref task/Conflict_Branch)" "$TB0"
 eq "still on main" "$(cur_branch)" "main"
 eq "dirty edit preserved" "$(g status --porcelain=v1 a.txt)" " M a.txt"
+eq "snapshot identical" "$(snap)" "$S0"
 
 # custom default branch from origin/HEAD
 mk_repo develop remote
@@ -478,17 +486,18 @@ rc_is "master without any remote" 0
 eq "task branch from master" "$(cur_branch)" "task/On_Master"
 eq "master unchanged" "$(head_ref master)" "$M0"
 
-# feature branch: stay put, no new branch
+# feature branch at the default tip: cut from main, the feature branch is left alone
 mk_repo main remote
 mk_task On_Feature <<'EOF'
 - [EDIT] `a.txt`
 EOF
 g switch -q -c feature/x; echo x >> "$REPO/a.txt"
-MAIN0="$(head_ref main)"
+MAIN0="$(head_ref main)"; FEAT0="$(head_ref feature/x)"
 irun On_Feature
-rc_is "feature branch" 0
-eq "committed on the current branch" "$(cur_branch)" "feature/x"
-eq "no task/ branch created" "$(g branch --list 'task/*' | wc -l | tr -d ' ')" "0"
+rc_is "feature branch at the default tip" 0
+eq "task branch cut from main" "$(cur_branch)" "task/On_Feature"
+eq "feature branch unchanged" "$(head_ref feature/x)" "$FEAT0"
+eq "task branch parent is the main tip" "$(g rev-parse HEAD~1)" "$MAIN0"
 eq "main unchanged" "$(head_ref main)" "$MAIN0"
 
 # undeterminable default branch
@@ -518,8 +527,9 @@ eq "E3 on one stderr line" "$(errlines)" "1"
 has "message says the default branch is ambiguous" "$ERR" "E3: default branch ambiguous"
 eq "stdout empty on refusal" "$OUT" ""
 irun Both_On_Master --run-id run-1
-rc_is "main AND master, Orchestrator mode (orch/ target needs no default)" 0
-eq "Orchestrator commit lands on orch/run-1/Both_On_Master" "$(cur_branch)" "orch/run-1/Both_On_Master"
+rc_is "main AND master, Orchestrator mode (the default branch is needed here too)" 3
+has "Orchestrator message says the default branch is ambiguous" "$ERR" "E3: default branch ambiguous"
+eq "Orchestrator refusal changed nothing" "$(snap)" "$S0"
 
 # both, sitting on main
 mk_repo main
@@ -610,7 +620,6 @@ mk_repo main remote
 g switch -q -c staging; echo stg > "$REPO/stg.txt"; g add -A; g commit -q -m staging-work
 g push -q -u origin staging 2>/dev/null
 STG_TIP="$(head_ref staging)"; MAIN_S="$(head_ref main)"
-g switch -q -c feature/y; echo y >> "$REPO/second.txt"; g commit -q -am feature-work
 ORIGIN_S="$(origin_state)"
 mk_task Stg_Inter <<'EOT'
 - [EDIT] `a.txt`
@@ -623,34 +632,40 @@ mk_task Stg_Orch2 <<'EOT'
 EOT
 echo x >> "$REPO/a.txt"
 irun Stg_Inter
-rc_is "staging project, interactive from a feature branch" 0
-eq "on task/Stg_Inter" "$(cur_branch)" "task/Stg_Inter"
-eq "task branch parent is the staging tip" "$(g rev-parse HEAD~1)" "$STG_TIP"
-eq "staging ref unchanged" "$(head_ref staging)" "$STG_TIP"
+rc_is "staging project, interactive, HEAD on staging" 0
+eq "HEAD on staging" "$(cur_branch)" "staging"
+eq "staging gained one commit whose parent is the old staging tip" "$(g rev-parse HEAD~1)" "$STG_TIP"
+eq "single parent" "$(g rev-list --parents -n 1 HEAD | wc -w | tr -d ' ')" "2"
+has "Task-Branch trailer" "$(g log -1 --format=%B)" "Task-Branch: task/Stg_Inter"
+has "Task-Commit trailer" "$(g log -1 --format=%B)" "Task-Commit: "
+eq "task branch deleted" "$(g branch --list 'task/*' | wc -l | tr -d ' ')" "0"
 eq "main ref unchanged" "$(head_ref main)" "$MAIN_S"
 eq "origin byte-identical" "$(origin_state)" "$ORIGIN_S"
 eq "no upstream configured for the task branch" "$(g config --get branch.task/Stg_Inter.merge || true)" ""
+STG1="$(head_ref staging)"
 
 echo x >> "$REPO/c.txt"
 irun Stg_Orch --run-id run-s
 rc_is "staging project, Orchestrator run" 0
-eq "on orch/run-s/Stg_Orch" "$(cur_branch)" "orch/run-s/Stg_Orch"
-eq "orch branch parent is the staging tip" "$(g rev-parse HEAD~1)" "$STG_TIP"
+eq "still on staging" "$(cur_branch)" "staging"
+eq "second squash lands on the first" "$(g rev-parse HEAD~1)" "$STG1"
 eq "origin still byte-identical" "$(origin_state)" "$ORIGIN_S"
+STG2="$(head_ref staging)"
 
 echo x >> "$REPO/d.txt"
 irun Stg_Orch2 --run-id run-s
 rc_is "second task of the same run in a staging project" 0
-eq "on orch/run-s/Stg_Orch2" "$(cur_branch)" "orch/run-s/Stg_Orch2"
-eq "stacked on the first task's branch" "$(g rev-parse HEAD~1)" "$(head_ref orch/run-s/Stg_Orch)"
-eq "staging ref still unchanged" "$(head_ref staging)" "$STG_TIP"
+eq "third squash lands on the second" "$(g rev-parse HEAD~1)" "$STG2"
+eq "no orch/ ref anywhere" "$(g for-each-ref --format='%(refname)' refs/heads/orch/ | wc -l | tr -d ' ')" "0"
+eq "main ref still unchanged" "$(head_ref main)" "$MAIN_S"
+eq "origin byte-identical at the end" "$(origin_state)" "$ORIGIN_S"
 
 section "(b) Every git invocation the atom made, across all runs above"
 FORBID=0
 while IFS= read -r line; do
   sub="${line%% *}"
   case "$sub" in
-    push|merge|pull|fetch|rebase|reset|stash|clean|cherry-pick|revert|checkout|restore|tag|am|apply|rm|mv|branch|update-ref|symbolic-ref-write)
+    push|merge|pull|fetch|rebase|reset|stash|clean|cherry-pick|revert|checkout|restore|tag|am|apply|rm|mv|branch)
       case "$sub $line" in
         "branch "*) ;;
         *) FORBID=$((FORBID + 1)); echo "         forbidden git call: git $line" >&2 ;;
@@ -680,11 +695,11 @@ EOF
 echo x >> "$REPO/a.txt"; echo x >> "$REPO/d.txt"
 irun Orch_Tracked --run-id run-1
 rc_is "tracked out-of-list change does not block" 0
-eq "on orch branch" "$(cur_branch)" "orch/run-1/Orch_Tracked"
+eq "on the task branch" "$(cur_branch)" "task/Orch_Tracked"
 eq "only the listed file is committed" "$(committed)" "a.txt"
 eq "d.txt still dirty and unstaged" "$(g status --porcelain=v1 d.txt)" " M d.txt"
 has "d.txt reported IGNORED" "$OUT" "IGNORED: d.txt (out-of-list, not committed)"
-has "COMMIT_BRANCH marker kept" "$OUT" "COMMIT_BRANCH=orch/run-1/Orch_Tracked"
+has "COMMIT_BRANCH marker kept" "$OUT" "COMMIT_BRANCH=task/Orch_Tracked"
 
 mk_repo main
 mk_task Orch_Tracked_Clean <<'EOF'
@@ -739,9 +754,10 @@ for rid in '..' 'a..b' '.hidden' 'x.lock'; do
 - [EDIT] `a.txt`
 EOF
   echo x >> "$REPO/a.txt"
-  settle; S0="$(snap)"
   irun Bad_Run --run-id "$rid"
-  refusal "invalid run id '$rid'" 3
+  rc_is "run id '$rid' (never a ref name, so accepted)" 0
+  eq "run id '$rid': no orch/ ref created" "$(g for-each-ref --format='%(refname)' refs/heads/orch/ | wc -l | tr -d ' ')" "0"
+  has "run id '$rid': carried in the commit body" "$(g log -1 --format=%B)" "Orchestrator run: $rid"
 done
 
 mk_repo main
@@ -760,8 +776,8 @@ EOF
 echo x >> "$REPO/a.txt"
 irun Inject_Run --run-id 'r 1; touch PWNED $(id)'
 rc_is "shell metacharacters in run id" 0
-case "$(cur_branch)" in orch/*) pass "branch created under orch/" ;; *) fail "branch under orch/" "$(cur_branch)" ;; esac
-case "$(cur_branch)" in *[!A-Za-z0-9._/-]*) fail "branch name sanitised" "$(cur_branch)" ;; *) pass "branch name sanitised" ;; esac
+eq "branch is task/<name>, whatever the run id says" "$(cur_branch)" "task/Inject_Run"
+has "run id carried verbatim in the body" "$(g log -1 --format=%B)" 'Orchestrator run: r 1; touch PWNED $(id)'
 [ ! -e "$REPO/PWNED" ] && [ ! -e "$BASE/PWNED" ] && pass "no injection" || fail "injected command ran"
 
 mk_repo main
@@ -772,20 +788,21 @@ g switch -q -c orch/run-1/Orch_Branch_Conflict; echo other > "$REPO/a.txt"; g co
 echo mine >> "$REPO/a.txt"
 settle; S0="$(snap)"
 irun Orch_Branch_Conflict --run-id run-1
-rc_is "existing orch branch that conflicts (E2)" 2
-eq "E2: snapshot identical" "$(snap)" "$S0"
+rc_is "legacy orch/<run>/<slug> branch for the task (E3)" 3
+has "message names the legacy branch" "$ERR" "legacy run branch orch/run-1/Orch_Branch_Conflict"
+eq "E3: snapshot identical" "$(snap)" "$S0"
 
 mk_repo main
 mk_task Orch_Blocked <<'EOF'
 - [EDIT] `a.txt`
 EOF
-g branch orch/run-1
+g branch task
 echo mine >> "$REPO/a.txt"
 settle; S0="$(snap)"
 irun Orch_Blocked --run-id run-1
-rc_is "orch/run-1 blocks orch/run-1/<slug> (E3)" 3
+rc_is "branch task blocks task/<slug> (E3)" 3
 eq "E3 on one stderr line" "$(errlines)" "1"
-has "message names the blocking branch" "$ERR" "orch/run-1"
+has "message names the blocking branch" "$ERR" "'task'"
 eq "stdout empty on refusal" "$OUT" ""
 eq "E3: snapshot identical" "$(snap)" "$S0"
 
@@ -913,13 +930,13 @@ section "(c) bash 3.2 compatibility"
 BV="$(/bin/bash -c 'echo ${BASH_VERSINFO[0]}')"
 eq "/bin/bash is bash 3.x (test is meaningful)" "$BV" "3"
 eq "bash shim used by sub-scripts resolves to /bin/bash" "$(env PATH="$SHIM:$PATH" bash -c 'echo ${BASH_VERSINFO[0]}')" "3"
-for f in commit_task.sh lib_section.sh persona_check.sh emit_telemetry.sh; do
+for f in commit_task.sh lib_section.sh lib_epic.sh lib_git_flow.sh persona_check.sh emit_telemetry.sh; do
   RC=0; /bin/bash -n "$S/$f" 2>"$TMP/syn" || RC=$?
   eq "/bin/bash -n $f" "$RC" "0"
 done
 BASH4='declare -A|local -A|typeset -A|mapfile|readarray|\$\{[A-Za-z_]+(,,|\^\^|,|\^)\}|\|&|&>>|coproc|\$\{[A-Za-z_]+@[UuLlQEPAa]\}|;;&|;&|\[\[ -v |printf -v|wait -n|\$EPOCHSECONDS|\$EPOCHREALTIME|\$SRANDOM|\$BASH_ARGV0'
-HITS="$(grep -nE "$BASH4" "$S/commit_task.sh" | grep -vE '^[0-9]+:[[:space:]]*#' || true)"
-eq "no bash-4+ constructs in commit_task.sh" "$HITS" ""
+HITS="$(grep -nE "$BASH4" "$S/commit_task.sh" "$S/lib_epic.sh" "$S/lib_git_flow.sh" | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' || true)"
+eq "no bash-4+ constructs in commit_task.sh, lib_epic.sh, lib_git_flow.sh" "$HITS" ""
 case "$(head -n 1 "$S/commit_task.sh")" in '#!/usr/bin/env bash'|'#!/bin/bash') pass "shebang is portable" ;; *) fail "shebang" "$(head -n 1 "$S/commit_task.sh")" ;; esac
 
 # ===========================================================================
@@ -972,7 +989,8 @@ RUNID_PARSE="$(grep -n -- '`--run-id <id>`' "$CLOSE" | head -n 1)"
 has "Invocation names ORCH_RUN_ID" "$(sed -n 1,60p "$CLOSE")" 'ORCH_RUN_ID'
 hasnt "close_task.md has no stale 'user-triggered only'" "$(cat "$CLOSE")" "user-triggered only"
 hasnt "no push/merge instruction in close_task.md executable blocks" "$(awk '/^[[:space:]]*```/{f=!f;next} f' "$CLOSE" | grep -E 'git (push|merge)' || true)" "git"
-has "Reminders: never push or merge" "$(cat "$CLOSE")" "Never push, never merge"
+has "Reminders: never push or merge" "$(cat "$CLOSE")" "a close pushes nothing except the opt-in epic-branch backup"
+has "Reminders: never push or merge" "$(cat "$CLOSE")" "never push, never merge by hand"
 has "Step 10 confirmation reports the commit" "$(sed -n '/^## Step 10/,$p' "$CLOSE")" "Committed"
 RC=0; ( cd "$KIT" && /bin/bash tests/test_no_inline_mutations.sh >/dev/null 2>&1 ) || RC=$?
 eq "kit regression: test_no_inline_mutations.sh" "$RC" "0"
@@ -990,7 +1008,7 @@ hasnt "no other place auto-invokes /close_task --run-id" "$EXEC_OUTSIDE14" "/clo
 
 S4T="$(sed -n '/^## Step 4 /,/^## Step 5 /p' "$TICK")"
 has "DoD5: orchestrator_tick Step 4 mentions commit_task" "$S4T" "commit_task"
-has "DoD5: tick says the commit lands on orch/<run_id>" "$S4T" 'orch/<run_id>'
+has "DoD5: tick says the commit lands on the integration branch" "$S4T" "lands it on the task's integration branch"
 has "DoD5: tick says it happens at the close gate before the status flip" "$S4T" "before the status flip"
 has "DoD5: tick says a refusal escalates close_gate" "$S4T" "close_gate"
 has "tick digest (Step 5) lists the queued close_gate outcome" "$(sed -n '/^## Step 5 /,/^## Step 6 /p' "$TICK")" "queued close_gate"
@@ -1009,7 +1027,7 @@ mk_acc_task() {
   local name="$1" stamp="${2:-}" st="todo"
   [ -n "$stamp" ] && st="in_progress"
   {
-    printf -- '---\nproject: [[Proj]]\nstatus: %s\n' "$st"
+    printf -- '---\nproject: [[Proj]]\nepic: none\nstatus: %s\n' "$st"
     [ -n "$stamp" ] && printf '%s\n' "$stamp"
     printf -- '---\n\n# Task: %s\n\n## Spec: %s\n\n### Files touched\n- [EDIT] `src/one.sh`\n- [NEW] `src/two.sh`\n\n### Risks\n- none\n' "$name" "$name"
   } > "$V/02_Tasks/Proj/$name.md"

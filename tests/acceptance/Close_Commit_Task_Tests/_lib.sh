@@ -21,7 +21,7 @@ V="$TMP/vault"; S="$V/.scripts"
 mkdir -p "$S" "$V/04_Logs/Telemetry" "$V/02_Tasks/Proj"
 # COMMIT_TASK_SRC lets the red proof substitute the pre-fix script.
 cp "${COMMIT_TASK_SRC:-$VAULT/.scripts/commit_task.sh}" "$S/commit_task.sh"
-cp "$VAULT/.scripts/lib_section.sh" "$VAULT/.scripts/persona_check.sh" "$VAULT/.scripts/emit_telemetry.sh" "$VAULT/.scripts/set_task_status.sh" "$S/"
+cp "$VAULT/.scripts/lib_section.sh" "$VAULT/.scripts/lib_epic.sh" "$VAULT/.scripts/lib_git_flow.sh" "$VAULT/.scripts/persona_check.sh" "$VAULT/.scripts/emit_telemetry.sh" "$VAULT/.scripts/set_task_status.sh" "$S/"
 printf '{\n  "persona": "Executioner",\n  "session_id": "acc",\n  "started_at": "2026-06-14T00:00:00Z",\n  "agent_surface": "test"\n}\n' > "$V/.session_state.json"
 
 REPO=""; N=0
@@ -35,7 +35,7 @@ mk_repo() {
 # mk_task <Name> [stamp-line]: status todo; Files touched = src/one.sh (EDIT), src/two.sh (NEW)
 mk_task() {
   TASKFILE="$V/02_Tasks/Proj/$1.md"; TASKNAME="$1"
-  { printf -- '---\nproject: [[Proj]]\nstatus: todo\n%s---\n\n# Task: %s\n\n' "${2:+$2
+  { printf -- '---\nproject: [[Proj]]\nepic: none\nstatus: todo\n%s---\n\n# Task: %s\n\n' "${2:+$2
 }" "$1"
     printf '## Spec: %s\n\n### Summary\nx\n\n### Files touched\n- [EDIT] `src/one.sh`\n- [NEW] `src/two.sh`\n\n### Risks\n- none\n' "$1"; } > "$TASKFILE"
 }
