@@ -130,7 +130,17 @@ has "$QA" 'drift_conflict, publish_gate' "queue_attention lists the new states"
 has "$TR" '`epic: str`' "create_task takes the epic argument"
 
 # --- (f) templates and smoke test ----------------------------------------------
-has "$NAT" '| retro_promote | drift_conflict | publish_gate`' "Needs_Attention template lists the new states"
+NAT_STATES="spec_gate close_gate retries_exhausted no_progress orphaned_lock panel_escalate retro_promote drift_conflict publish_gate human_only"
+
+# Prints the states given as arguments in the template's format: `a | b | c`.
+state_list() {
+  local acc="" t
+  for t in "$@"; do acc="${acc:+$acc | }$t"; done
+  printf '`%s`' "$acc"
+}
+
+NAT_FULL="$(state_list $NAT_STATES)"
+has "$NAT" "$NAT_FULL" "Needs_Attention template lists the new states"
 lacks "$CFG" 'auto_integrate_projects' "config template has no auto_integrate_projects"
 lacks "$SMOKE" 'auto_integrate_projects' "smoke test pins no auto_integrate_projects"
 
@@ -158,5 +168,15 @@ cp "$SA" "$TMP/sa_red1"; printf '\nOrchestrator closes integrate only `auto_inte
 [ -n "$(retired_in "$TMP/sa_red1")" ] && pass "RED: re-inserted retired text is detected" || fail "RED: re-inserted retired text is detected"
 grep -vF -- '6. **Drift.**' "$SA" > "$TMP/sa_red2"
 [ -n "$(missing_rules "$TMP/sa_red2")" ] && pass "RED: a removed rule is detected" || fail "RED: a removed rule is detected"
+for s in $NAT_STATES; do
+  rest=""; for t in $NAT_STATES; do [ "$t" = "$s" ] || rest="$rest $t"; done
+  mutated="$(state_list $rest)"
+  awk -v a="$NAT_FULL" -v b="$mutated" '{ i = index($0, a); if (i) $0 = substr($0, 1, i - 1) b substr($0, i + length(a)); print }' "$NAT" > "$TMP/nat_red_$s"
+  if grep -qF -- "$mutated" "$TMP/nat_red_$s" && ! grep -qF -- "$NAT_FULL" "$TMP/nat_red_$s"; then
+    pass "RED: template without $s is detected"
+  else
+    fail "RED: template without $s is detected"
+  fi
+done
 
 [ "$FAILS" -eq 0 ] && { echo "ALL GREEN"; exit 0; } || { echo "$FAILS check(s) failed"; exit 1; }
