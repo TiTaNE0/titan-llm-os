@@ -45,10 +45,10 @@ hasnt "exec Step 14 has no retry outcome" "$S14" 'integrate retry pending'
 has "exec Step 14 close lands on the integration branch" "$S14" 'lands it locally as one commit on the task'"'"'s integration branch'
 S16="$(slice "$EXEC" '^## Step 16' '^## Step 17|^## Reminders|^## Error')"
 hasnt "exec Step 16 has no retry outcome" "$S16" 'integrate retry pending'
-has "exec Step 16 pin kept" "$S16" '| queued no_progress>'
+has "exec Step 16 pin kept" "$S16" '| queued close_gate | deferred (<rung>)>'
 S5="$(slice "$TICK" '^## Step 5 ' '^## Step 6')"
 hasnt "tick Step 5 has no retry outcome" "$S5" 'integrate retry pending'
-has "tick Step 5 outcome set" "$S5" '<outcome: queued spec_gate | queued close_gate | closed | skipped>'
+has "tick Step 5 outcome set" "$S5" '<outcome: queued spec_gate | queued close_gate | closed | deferred (<rung>) | skipped>'
 # crit 44
 TK="$(cat "$TICK")"
 has "no resume shortcut kept" "$TK" 'There is no resume-at-gateway shortcut'

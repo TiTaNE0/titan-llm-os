@@ -79,7 +79,8 @@ has "loop never halts; failures escalate" "$(item 6)" "The loop never halts. Eve
 # Escalation: triggers include the exhausted bound; findings are flattened for queue_attention.
 has "escalate trigger list" "$ESC" "(rubric fail, rubric non-zero, revision not persisted, or reviewer FLAG after 2 revisions)"
 has "escalate flattens the list" "$ESC" 'flatten the findings list to one line (newlines to ` / `)'
-has "escalate source mapping" "$ESC" '`--source pm_reviewer` applies to the reviewer-flag case'
+has "escalate source mapping" "$ESC" '`--source orchestrator` applies to this degraded and not-persisted case.'
+has "escalate reviewer flag routes to the Resolution ladder" "$ESC" '- Reviewer FLAG with REV = 2 → `§ Resolution ladder` with input `reviewer_flag`; the evidence is the findings flattened to one line.'
 has "escalate then skips to Step 15" "$ESC" "Then skip to Step 15"
 
 # Spawns: this half starts only pm-reviewer; the planner is resumed, never re-spawned as a backticked agent.

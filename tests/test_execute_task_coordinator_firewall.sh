@@ -109,7 +109,7 @@ c="$(grep -cxF '## Builder failure' "$ET")"; eq "DoD3 exactly one '## Builder fa
 l16="$(grep -n '^## Step 16' "$ET" | cut -d: -f1 | head -n 1)"; lbf="$(grep -nxF '## Builder failure' "$ET" | cut -d: -f1 | head -n 1)"; leh="$(grep -n '^## Error handling protocol' "$ET" | cut -d: -f1 | head -n 1)"
 [ -n "$l16" ] && [ -n "$lbf" ] && [ -n "$leh" ] && [ "$l16" -lt "$lbf" ] && [ "$lbf" -lt "$leh" ] && pass "DoD3 section placed after Step 16 and before Error handling" || fail "DoD3 section placement"
 awk '/^## Builder failure$/{f=1;next} /^## /{f=0} f' "$ET" > "$TMP/bf"
-BF_STRINGS=('emit_telemetry.sh invoke_builders error auto E2 Executioner "<Task_Name>"' 'Reply `retry`, `panel` or `abort`.' 'panel_guard.sh --task "<Task_Name>" --run-id "${ORCH_RUN_ID:-interactive}"' '`failure-panel`' 'runtime' 'last commands' 'files changed' 'never authorizes the coordinator to write code' '`abort`, then `/quick`' 'Steps 11-13 are never skipped' 'remains in_progress' '--state no_progress' 'never takes over' 'telemetry_start.sh invoke_builders')
+BF_STRINGS=('emit_telemetry.sh invoke_builders error auto E2 Executioner "<Task_Name>"' 'Reply `retry`, `panel` or `abort`.' 'panel_guard.sh --task "<Task_Name>" --run-id "${ORCH_RUN_ID:-interactive}"' '`failure-panel`' 'runtime' 'last commands' 'files changed' 'never authorizes the coordinator to write code' '`abort`, then `/quick`' 'Steps 11-13 are never skipped' 'remains in_progress' 'go to `§ Resolution ladder` with input `builder_failure`' 'never takes over' 'telemetry_start.sh invoke_builders')
 has_all "$TMP/bf" "${BF_STRINGS[@]}" && pass "DoD3 Builder failure section phrases" || { fail "DoD3 Builder failure section phrases"; for s in "${BF_STRINGS[@]}"; do grep -qF -- "$s" "$TMP/bf" || echo "  missing: $s"; done; }
 sed 's/`retry`, `panel` or/`retry` or/' "$TMP/bf" > "$TMP/bf_red"
 has_all "$TMP/bf_red" "${BF_STRINGS[@]}" && fail "DoD3 RED: HALT line without panel should fail" || pass "DoD3 RED: HALT line without panel fails the checker"
@@ -118,7 +118,7 @@ has_all "$TMP/bf_red" "${BF_STRINGS[@]}" && fail "DoD3 RED: HALT line without pa
 awk '/^## Error handling protocol/{f=1;next} /^## /{f=0} f' "$ET" > "$TMP/eh"
 require_all "DoD4 Error handling" "$TMP/eh" 'a builder failure (§ Builder failure)'
 awk '/^## Step 16/{f=1;next} /^## /{f=0} f' "$ET" > "$TMP/s16"
-require_all "DoD4 Step 16" "$TMP/s16" 'queued no_progress'
+require_all "DoD4 Step 16" "$TMP/s16" '| queued close_gate | deferred (<rung>)>'
 awk '/^## Agent starts/{f=1;next} /^## /{f=0} f' "$ET" > "$TMP/as"
 require_all "DoD4 Agent starts" "$TMP/as" 'every `failure-panel`'
 

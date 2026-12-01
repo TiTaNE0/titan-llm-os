@@ -18,16 +18,16 @@ FAILS=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1"; FAILS=$((FAILS + 1)); }
 want() { # label text pattern(fixed)
-  if printf '%s\n' "$2" | grep -qF -- "$3"; then pass "$1"; else fail "$1 (missing: $3)"; fi
+  if grep -qF -- "$3" <<< "$2"; then pass "$1"; else fail "$1 (missing: $3)"; fi
 }
 deny() {
-  if printf '%s\n' "$2" | grep -qF -- "$3"; then fail "$1 (present: $3)"; else pass "$1"; fi
+  if grep -qF -- "$3" <<< "$2"; then fail "$1 (present: $3)"; else pass "$1"; fi
 }
 want_re() { # label text pattern(ERE)
-  if printf '%s\n' "$2" | grep -qE -- "$3"; then pass "$1"; else fail "$1 (missing: $3)"; fi
+  if grep -qE -- "$3" <<< "$2"; then pass "$1"; else fail "$1 (missing: $3)"; fi
 }
 deny_w() { # label text word (whole-word, fixed-ish)
-  if printf '%s\n' "$2" | grep -qw -- "$3"; then fail "$1 (present word: $3)"; else pass "$1"; fi
+  if grep -qw -- "$3" <<< "$2"; then fail "$1 (present word: $3)"; else pass "$1"; fi
 }
 eq() { # label got want
   if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (got '$2', want '$3')"; fi

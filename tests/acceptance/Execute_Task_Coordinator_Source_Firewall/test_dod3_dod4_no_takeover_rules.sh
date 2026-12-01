@@ -9,7 +9,7 @@ section "$ET" '^## Error handling protocol' > "$TMP/eh"
 
 grep -qF 'A user message during Steps 10-13 never authorizes the coordinator to write code.' "$TMP/bf" && pass "mid-chain user message never authorizes coordinator code" || fail "user-message rule missing"
 grep -qF 'Bypassing the chain means `abort`, then `/quick`.' "$TMP/bf" && pass "chain bypass is abort then /quick" || fail "bypass rule missing"
-grep -qF 'Steps 11-13 are never skipped: after a successful retry the run continues through Step 11, Step 12 and Step 13.' "$TMP/bf" && pass "Steps 11-13 never skipped" || fail "never-skipped rule missing"
+grep -qF 'Steps 11-13 are never skipped: after a successful retry the run continues through Step 11, Step 12 and Step 13 in lane chain; lane quick continues at Q5.' "$TMP/bf" && pass "Steps 11-13 never skipped" || fail "never-skipped rule missing"
 grep -qE 'builder runtime .*last commands .*files changed' "$TMP/bf" && pass "report covers runtime, last commands, files changed" || fail "report fields missing"
 for k in cancelled killed 'timed out' errored 'no file changed'; do grep -qF "\`$k\`" "$TMP/bf" && pass "failure kind '$k' reportable" || fail "failure kind '$k' missing"; done
 
