@@ -7,11 +7,15 @@
 #
 # Eligible = appears in the `## Todo` column AND its task .md has YAML
 #   status: todo  (not blocked/in_progress/done)  AND
-#   type:  != epic  (epics are umbrellas, not executable units)
+#   type:  != epic  (epics are umbrellas, not executable units)  AND
+#   every task named in its optional `depends_on` frontmatter has status done
 # Ordering: priority high > medium > low; ties broken by board order (top first).
 #
-# "Unblocked" MVP definition: status == todo. Inter-task dependency blocking is not
-# modeled in YAML yet; a task parked for a dependency should carry status: blocked.
+# Dependencies are read from the task's `depends_on` list (single-line or multi-line YAML
+# list, or a lone wiki-link) and are met only when every named task, live in 02_Tasks/ or
+# archived in 99_Archive/Tasks/, has status done. A deferred, blocked, in-progress, missing
+# or unparseable dependency keeps the task skipped (fail closed, silent). Direct status
+# reads only: no recursion, so self-dependencies and cycles stay skipped and never loop.
 #
 # Contract: Tool_Registry.md § fetch_next_task (registration deferred to Phase C /graduate).
 # Idempotent: ✅ (read-only).
@@ -82,6 +86,104 @@ yaml_field() {
   ' "$file"
 }
 
+# Print one normalised dependency name per line from the task's `depends_on` field
+# (first frontmatter block only). Nothing printed = no dependencies. An unterminated flow
+# list prints a sentinel containing '/', which can never resolve (fail closed).
+depends_list() {
+  awk '
+    function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+    function emit(x) { if (x != "") print x }
+    function norm(it,   q, p, r) {
+      it = trim(it)
+      if (it == "") return ""
+      q = substr(it, 1, 1)
+      if (q == "\"" || q == "\047") {
+        r = substr(it, 2)
+        p = index(r, q)
+        if (p > 0) r = substr(r, 1, p - 1)
+        it = r
+      } else if (substr(it, 1, 2) == "[[") {
+        p = index(it, "]]")
+        if (p > 0) it = substr(it, 1, p + 1)
+      } else {
+        sub(/[ \t]+#.*$/, "", it)
+      }
+      it = trim(it)
+      if (substr(it, 1, 2) == "[[" && length(it) >= 4 && substr(it, length(it) - 1) == "]]")
+        it = substr(it, 3, length(it) - 4)
+      p = index(it, "|")
+      if (p > 0) it = substr(it, 1, p - 1)
+      return trim(it)
+    }
+    function flow(v,   i, n, ch, depth, q, cur) {
+      n = length(v); depth = 0; q = ""; cur = ""
+      for (i = 1; i <= n; i++) {
+        ch = substr(v, i, 1)
+        if (q != "") { cur = cur ch; if (ch == q) q = ""; continue }
+        if (ch == "\"" || ch == "\047") { q = ch; cur = cur ch; continue }
+        if (ch == "[") { depth++; if (depth > 1) cur = cur ch; continue }
+        if (ch == "]") {
+          depth--
+          if (depth == 0) { emit(norm(cur)); return }
+          cur = cur ch; continue
+        }
+        if (ch == "," && depth == 1) { emit(norm(cur)); cur = ""; continue }
+        cur = cur ch
+      }
+      print "/unterminated"
+    }
+    function value(v,   p) {
+      if (v == "none") return
+      if (substr(v, 1, 2) == "[[") {
+        p = index(v, "]]")
+        if (p > 0 && substr(v, p + 2) ~ /^[ \t]*(#.*)?$/) { emit(norm(substr(v, 1, p + 1))); return }
+      }
+      if (substr(v, 1, 1) == "[") { flow(v); return }
+      emit(norm(v))
+    }
+    { sub(/\r$/, "") }
+    /^---$/ { c++; if (c >= 2) exit; next }
+    c != 1 { next }
+    mode == "block" {
+      if ($0 ~ /^[ \t]*-([ \t]|$)/) {
+        l = $0; sub(/^[ \t]*-[ \t]*/, "", l); emit(norm(l)); next
+      }
+      if ($0 ~ /^[ \t]*$/ || $0 ~ /^[ \t]*#/) next
+      if ($0 ~ /^[ \t]/) { value(trim($0)); exit }
+      exit
+    }
+    /^depends_on:/ {
+      v = $0; sub(/^depends_on:[ \t]*/, "", v); v = trim(v)
+      if (v == "" || substr(v, 1, 1) == "#") { mode = "block"; next }
+      value(v); exit
+    }
+  ' "$1"
+}
+
+# 0 only when at least one task file named <name> exists and every copy has status done.
+dep_done() {
+  local name="$1" f st found=0
+  [[ -n "$name" && "$name" != */* ]] || return 1
+  for f in "$TASKS_DIR/$name.md" \
+           "$VAULT_DIR"/02_Tasks/*/"$name.md" \
+           "$VAULT_DIR"/99_Archive/Tasks/*/"$name.md" \
+           "$VAULT_DIR"/99_Archive/Tasks/*/*/"$name.md"; do
+    [[ -f "$f" ]] || continue
+    found=1
+    st="$(yaml_field "$f" status 2>/dev/null)" || st=""
+    [[ "$st" == "done" ]] || return 1
+  done
+  [[ "$found" -eq 1 ]]
+}
+
+deps_met() {
+  local dep
+  while IFS= read -r dep; do
+    dep_done "$dep" || return 1
+  done < <(depends_list "$1")
+  return 0
+}
+
 priority_rank() {
   case "$1" in
     critical) echo 0 ;;
@@ -106,6 +208,7 @@ while IFS= read -r name; do
   type="$(yaml_field "$tf" type)"
   [[ "$status" == "todo" ]] || continue
   [[ "$type" == "epic" ]] && continue
+  deps_met "$tf" || continue
   rank=$(priority_rank "$(yaml_field "$tf" priority)")
   # Strictly-less keeps the first (top-of-board) task on a priority tie.
   if [[ "$rank" -lt "$best_rank" ]]; then

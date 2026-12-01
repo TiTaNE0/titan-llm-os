@@ -928,7 +928,7 @@ ok "C12"
 # (their function is covered by C14, which runs the B suites)
 # ===========================================================================
 c13_unchanged "start to C13"
-eq "$(grep '^ALLOWED_STATES=' "$SCRIPTS/queue_attention.sh")" 'ALLOWED_STATES="spec_gate close_gate retries_exhausted no_progress orphaned_lock panel_escalate retro_promote drift_conflict publish_gate"' "C13 ALLOWED_STATES line"
+eq "$(grep '^ALLOWED_STATES=' "$SCRIPTS/queue_attention.sh")" 'ALLOWED_STATES="spec_gate close_gate retries_exhausted no_progress orphaned_lock panel_escalate retro_promote drift_conflict publish_gate human_only"' "C13 ALLOWED_STATES line"
 for st in drift_conflict publish_gate; do
   RC=0; "$V/.scripts/queue_attention.sh" --task "[[X]]" --state "$st" --source orchestrator --run-id r --reason why --source-persona Executioner --queue-file "$TMP/q/c13.md" >/dev/null 2>&1 || RC=$?
   eq "$RC" 0 "C13 queue_attention accepts $st"

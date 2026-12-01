@@ -8,6 +8,9 @@
 #
 # Entry line (under ## Open):
 #   - [ ] [[<task>]] | state: <state> | source: <source> | run_id: <run_id> | queued: <ISO> | reason: <reason>
+# Entry line for state human_only (Orchestrator_PRD_v2 v2.1 sections 5, 14); --trigger is
+# required with it, refused with every other state, and sits right after the state field:
+#   - [ ] [[<task>]] | state: human_only | trigger: <H1|H2|H3|H4> | source: <source> | run_id: <run_id> | queued: <ISO> | reason: <reason>
 #
 # Contract: Tool_Registry.md § queue_attention (registration deferred to the Phase B
 #           /graduate session per Orchestrator A3 — Brain file not edited here).
@@ -26,7 +29,8 @@
 
 set -euo pipefail
 
-ALLOWED_STATES="spec_gate close_gate retries_exhausted no_progress orphaned_lock panel_escalate retro_promote drift_conflict publish_gate"
+ALLOWED_STATES="spec_gate close_gate retries_exhausted no_progress orphaned_lock panel_escalate retro_promote drift_conflict publish_gate human_only"
+ALLOWED_TRIGGERS="H1 H2 H3 H4"
 ALLOWED_SOURCES="orchestrator pm_reviewer failure_panel"
 
 usage() {
@@ -44,6 +48,9 @@ Required:
 
 Optional:
   --queue-file <path>       Override queue file (default: <vault>/Needs_Attention.md). For tests.
+  --trigger <id>            $ALLOWED_TRIGGERS: H1 spend, H2 irreversible external action,
+                            H3 business pivot, H4 owner hands or credentials.
+                            Required with --state human_only, refused with any other state.
 
 Exit codes:
   0  success (incl. idempotent no-op)
@@ -60,6 +67,7 @@ RUN_ID=""
 REASON=""
 SOURCE_PERSONA=""
 QUEUE_FILE=""
+TRIGGER=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -70,6 +78,7 @@ while [[ $# -gt 0 ]]; do
     --reason)         REASON="$2"; shift 2 ;;
     --source-persona) SOURCE_PERSONA="$2"; shift 2 ;;
     --queue-file)     QUEUE_FILE="$2"; shift 2 ;;
+    --trigger)        TRIGGER="$2"; shift 2 ;;
     -h|--help)        usage; exit 0 ;;
     *)                echo "E3: unknown arg: $1" >&2; usage >&2; exit 3 ;;
   esac
@@ -95,6 +104,16 @@ if ! in_set "$STATE" $ALLOWED_STATES; then
 fi
 if ! in_set "$SOURCE" $ALLOWED_SOURCES; then
   echo "E3: invalid --source '$SOURCE' (allowed: $ALLOWED_SOURCES)" >&2; emit_err E3; exit 3
+fi
+
+if [[ "$STATE" == "human_only" && -z "$TRIGGER" ]]; then
+  echo "E3: --state human_only requires --trigger (allowed: $ALLOWED_TRIGGERS)" >&2; emit_err E3; exit 3
+fi
+if [[ -n "$TRIGGER" && "$STATE" != "human_only" ]]; then
+  echo "E3: --trigger is only valid with --state human_only" >&2; emit_err E3; exit 3
+fi
+if [[ -n "$TRIGGER" ]] && ! in_set "$TRIGGER" $ALLOWED_TRIGGERS; then
+  echo "E3: invalid --trigger '$TRIGGER' (allowed: $ALLOWED_TRIGGERS)" >&2; emit_err E3; exit 3
 fi
 
 # reason must be single-line (the entry is one line; a newline would corrupt the queue).
@@ -134,6 +153,9 @@ fi
 
 ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ENTRY="- [ ] [[$TASK_NAME]] | state: $STATE | source: $SOURCE | run_id: $RUN_ID | queued: $ISO | reason: $REASON"
+if [[ -n "$TRIGGER" ]]; then
+  ENTRY="- [ ] [[$TASK_NAME]] | state: $STATE | trigger: $TRIGGER | source: $SOURCE | run_id: $RUN_ID | queued: $ISO | reason: $REASON"
+fi
 
 # Idempotency: no-op if an UNCHECKED entry already exists for this task+state+run_id.
 # Scope to the body under `## Open` so the schema example in the template header

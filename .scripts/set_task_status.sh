@@ -12,6 +12,7 @@
 # Persona Gate: Executioner (enforced via persona_check.sh).
 # Telemetry: MANDATORY per Composition Rule 3.
 # Flip to in_progress: stamps `in_progress_at` (UTC) once, if absent; commit_task.sh reads it.
+# deferred: only in_progress -> deferred and deferred -> todo are allowed (E3 for any other pair touching it).
 # Flip to done: also triggers task_metrics_line.sh (best-effort per-task metrics row, silent).
 #
 # Exit codes:
@@ -22,7 +23,7 @@
 
 set -euo pipefail
 
-ALLOWED_STATUSES="todo in_progress done blocked delegated"
+ALLOWED_STATUSES="todo in_progress done blocked delegated deferred"
 
 usage() {
   cat <<EOF
@@ -37,6 +38,7 @@ Required:
 
 Allowed status values:
   $ALLOWED_STATUSES
+  deferred is reachable only as in_progress -> deferred and leaves only as deferred -> todo (E3 otherwise)
 
 Exit codes:
   0  success
@@ -98,6 +100,12 @@ if ! validate_status "$FROM_STATUS"; then
 fi
 if ! validate_status "$TO_STATUS"; then
   echo "E3: invalid --to-status '$TO_STATUS' (allowed: $ALLOWED_STATUSES)" >&2; emit_err E3; exit 3
+fi
+
+if [[ "$FROM_STATUS" == "deferred" || "$TO_STATUS" == "deferred" ]]; then
+  if [[ "$FROM_STATUS" != "in_progress" || "$TO_STATUS" != "deferred" ]] && [[ "$FROM_STATUS" != "deferred" || "$TO_STATUS" != "todo" ]]; then
+    echo "E3: transition '$FROM_STATUS' -> '$TO_STATUS' not allowed (deferred: in_progress->deferred, deferred->todo only)" >&2; emit_err E3; exit 3
+  fi
 fi
 
 if [[ ! -f "$TASK_PATH" ]]; then

@@ -139,6 +139,9 @@ recaps/
 # (00_Templates/Orchestrator_Config_Template.yaml + .scripts/) stays tracked.
 /Orchestrator_Config.yaml
 04_Logs/Orchestrator/
+# Task rollback patches (circuit breaker): runtime recovery artifacts that can carry
+# project code; local-only like 04_Logs/Orchestrator/.
+04_Logs/Postmortems/
 
 # Self-referential vault symlink + Obsidian scratch + personal briefings/notes
 /Mission_Control
