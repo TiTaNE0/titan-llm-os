@@ -30,6 +30,13 @@ interval: 30m
 # DISPATCH — macro per fetched Todo task. /new_task is used only for 00_Inbox intake.
 dispatch: execute_task
 
+# COUNCIL — cross-engine peer for the T3 council (.scripts/council_call.sh). Set peer to a
+# non-Claude model id listed by "agy models"; empty or absent = no council (PEER_UNAVAILABLE).
+# The value "default" omits the model flag and uses the agy default model.
+# Leave peer empty in projects run from the Antigravity harness (same model family as agy).
+council:
+  peer: ""
+
 # DEGRADED — when true, the tick escalates at the spec gate via queue_attention and
 # skips instead of completing the task. C2 (spec_rubric + pm-reviewer) and close-gate
 # auto-close shipped 2026-06-15, so the default is now false: the loop completes tasks.
