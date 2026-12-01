@@ -20,6 +20,11 @@
 #   resume<TAB><H><TAB><owner_run_id> otherwise (stamped live or dead)
 # Tab-separated because task names may contain spaces. Still read-only, no telemetry.
 #
+# --host-project <name> (optional): in plain mode, when it is non-empty and differs from
+# --project, print nothing and exit 0 without touching the filesystem, so the tick can
+# stop queueing orphaned_lock for projects other than the host project (PRD §6).
+# Absent or empty, or equal to --project: unchanged. No effect in --route mode.
+#
 # Contract: Tool_Registry.md § stale_lock_scan (registration deferred to Phase C /graduate).
 # Read-only. Persona Gate: any. Telemetry: none.
 #
@@ -29,9 +34,9 @@
 
 set -euo pipefail
 
-usage() { echo "Usage: $(basename "$0") --project <name> --live-run-id <id> [--tasks-dir <path>] [--route [--queue-file <path>]]"; }
+usage() { echo "Usage: $(basename "$0") --project <name> --live-run-id <id> [--tasks-dir <path>] [--host-project <name>] [--route [--queue-file <path>]]"; }
 
-PROJECT=""; LIVE=""; TASKS_DIR=""; ROUTE=0; QUEUE_FILE=""
+PROJECT=""; LIVE=""; TASKS_DIR=""; ROUTE=0; QUEUE_FILE=""; HOST_PROJECT=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --project)     PROJECT="$2"; shift 2 ;;
@@ -39,12 +44,15 @@ while [[ $# -gt 0 ]]; do
     --tasks-dir)   TASKS_DIR="$2"; shift 2 ;;
     --route)       ROUTE=1; shift ;;
     --queue-file)  QUEUE_FILE="$2"; shift 2 ;;
+    --host-project) HOST_PROJECT="$2"; shift 2 ;;
     -h|--help)     usage; exit 0 ;;
     *)             echo "E2: unknown arg: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
 
 [[ -z "$PROJECT" || -z "$LIVE" ]] && { echo "E2: --project and --live-run-id required" >&2; usage >&2; exit 2; }
+
+[[ "$ROUTE" -eq 0 && -n "$HOST_PROJECT" && "$HOST_PROJECT" != "$PROJECT" ]] && exit 0
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 VAULT_DIR="$(dirname "$SCRIPT_DIR")"
