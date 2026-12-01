@@ -2,10 +2,11 @@
 # write_task_section.sh
 #
 # Persona-gated mutator for /execute_task macro-owned task sections.
-# The ONLY sanctioned writer for the five anchor-marked sections in task .md files:
-#   research_notes, spec, validator_report, verification_output, postmortem
-# Legacy rule: a task file without the postmortem anchor gets the template block inserted
-# (before COMPLETION SUMMARY, else at EOF) on its first postmortem write; other sections never do.
+# The ONLY sanctioned writer for the six anchor-marked sections in task .md files:
+#   research_notes, spec, validator_report, verification_output, postmortem, pm_decision
+# Legacy rule: a task file without the postmortem (or pm_decision) anchor gets the template block
+# inserted on its first write of that section, in template order (postmortem before PM Decision
+# before COMPLETION SUMMARY, else at EOF); other sections never do.
 #
 # Enforcement (load-bearing - this is half of the persona-origin guard story):
 #   1. source_persona arg must be "Executioner" (per spec step 3 + step 4 collapse)
@@ -32,7 +33,7 @@ Usage: $(basename "$0") --task-path <abs> --section <enum> --source-persona <nam
 
 Required:
   --task-path <abs>          Absolute path to task .md
-  --section <enum>           research_notes | spec | validator_report | verification_output | postmortem
+  --section <enum>           research_notes | spec | validator_report | verification_output | postmortem | pm_decision
   --source-persona <name>    Caller-claimed persona (must be Executioner; verified against live state)
   --content-file <abs>|-     Absolute path to file containing markdown content to inject;
                              '-' = read stdin (for Bash-scoped subagents via heredoc)
@@ -89,7 +90,7 @@ if [[ -z "$TASK_PATH" || -z "$SECTION" || -z "$SOURCE_PERSONA" || -z "$CONTENT_F
 fi
 
 case "$SECTION" in
-  research_notes|spec|validator_report|verification_output|postmortem) ;;
+  research_notes|spec|validator_report|verification_output|postmortem|pm_decision) ;;
   *) echo "E3: invalid section '$SECTION'" >&2; emit_err E3; exit 3 ;;
 esac
 
@@ -151,39 +152,62 @@ postmortem_block() {
     "$ANCHOR"
 }
 
+# The PM Decision block exactly as Task_Template.md carries it.
+pm_decision_block() {
+  printf '%s\n' \
+    '## PM Decision' \
+    '> Populated by pm-reviewer decide mode (resolution ladder T2) when a task hits a spec ambiguity, a technical constraint or a retry limit.' \
+    '> Holds the closed verdict, the basis line and the decision-log fields.' \
+    '> Written only by write_task_section.sh --section pm_decision. May be empty.' \
+    "$ANCHOR"
+}
+
 # first_unfenced_header <file> <template idx>: line number of the first unfenced header of that rank.
 first_unfenced_header() {
   awk "$SECTION_AWK"'{ fa = sec_fence($0) } !fa && sec_tpl_idx($0) == want { print NR; exit }' want="$2" "$1"
 }
 
-# Legacy task file (created before the postmortem section existed): no postmortem anchor.
-# Insert the template block into a temp copy right before the COMPLETION SUMMARY header (EOF
-# when absent) and run every later step against that copy; the original is replaced once, at the end.
-if [[ -z "$ANCHOR_LINE" && "$SECTION" == "postmortem" ]]; then
-  PM_IDX="$(awk "$SECTION_AWK"'BEGIN { print sec_tpl_idx("## Postmortem") }')"
+# Legacy task file (created before the section existed): no anchor for postmortem or pm_decision.
+# Insert the template block into a temp copy in template order (postmortem before the PM Decision
+# header when one exists; otherwise before the COMPLETION SUMMARY header, EOF when absent) and run
+# every later step against that copy; the original is replaced once, at the end.
+if [[ -z "$ANCHOR_LINE" && ( "$SECTION" == "postmortem" || "$SECTION" == "pm_decision" ) ]]; then
+  if [[ "$SECTION" == "postmortem" ]]; then
+    OWN_HDR="## Postmortem"; OWN_LABEL="Postmortem"; BLOCK_FN=postmortem_block
+  else
+    OWN_HDR="## PM Decision"; OWN_LABEL="PM Decision"; BLOCK_FN=pm_decision_block
+  fi
+  OWN_IDX="$(awk -v h="$OWN_HDR" "$SECTION_AWK"'BEGIN { print sec_tpl_idx(h) }')"
+  PD_IDX="$(awk "$SECTION_AWK"'BEGIN { print sec_tpl_idx("## PM Decision") }')"
   CS_IDX="$(awk "$SECTION_AWK"'BEGIN { print sec_tpl_idx("## COMPLETION SUMMARY") }')"
-  if [[ "$PM_IDX" -lt 1 || "$CS_IDX" -lt 1 ]]; then
-    echo "E3: lib_section.sh has no Postmortem template header; refusing" >&2
+  if [[ "$OWN_IDX" -lt 1 || "$CS_IDX" -lt 1 ]]; then
+    echo "E3: lib_section.sh has no $OWN_LABEL template header; refusing" >&2
     emit_err E3
     exit 3
   fi
-  if [[ -n "$(first_unfenced_header "$TASK_PATH" "$PM_IDX")" ]]; then
-    echo "E3: postmortem header present without its anchor in $TASK_PATH; refusing" >&2
+  if [[ -n "$(first_unfenced_header "$TASK_PATH" "$OWN_IDX")" ]]; then
+    echo "E3: $SECTION header present without its anchor in $TASK_PATH; refusing" >&2
     emit_err E3
     exit 3
   fi
-  CS_LINE="$(first_unfenced_header "$TASK_PATH" "$CS_IDX")"
+  CS_LINE=""
+  if [[ "$SECTION" == "postmortem" && "$PD_IDX" -ge 1 ]]; then
+    CS_LINE="$(first_unfenced_header "$TASK_PATH" "$PD_IDX")"
+  fi
+  if [[ -z "$CS_LINE" ]]; then
+    CS_LINE="$(first_unfenced_header "$TASK_PATH" "$CS_IDX")"
+  fi
   LEGACY_TMP="$(mktemp "$TASK_PATH.XXXXXX")"
   {
     if [[ -n "$CS_LINE" ]]; then
       head -n "$((CS_LINE - 1))" "$TASK_PATH"
-      postmortem_block
+      "$BLOCK_FN"
       echo
       tail -n "+$CS_LINE" "$TASK_PATH"
     else
       cat "$TASK_PATH"
       echo
-      postmortem_block
+      "$BLOCK_FN"
     fi
   } > "$LEGACY_TMP"
   SRC_FILE="$LEGACY_TMP"

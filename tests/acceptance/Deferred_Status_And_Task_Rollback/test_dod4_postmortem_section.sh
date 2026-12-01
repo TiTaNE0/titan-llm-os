@@ -23,11 +23,11 @@ for loc in C en_US.UTF-8 ""; do
   eq "sec_is_template('## Postmortem: X') = 0 under LC_ALL='$loc'" "$(LC_ALL="$loc" isT '## Postmortem: X')" 0
 done
 
-# ranks: Postmortem 9, COMPLETION SUMMARY 10, Related Context 11; Spec stays 6 (commit_task.sh compares > 6)
+# ranks: Postmortem 9, PM Decision 10, COMPLETION SUMMARY 11, Related Context 12; Spec stays 6 (commit_task.sh compares > 6)
 rk() { ( . "$1/.scripts/lib_section.sh"; printf '%s\n' "$2" | awk "$SECTION_AWK"'{ print sec_tpl_idx($0) }' ); }
 eq "rank Postmortem = 9" "$(rk "$VAULT" "$HDR")" 9
-eq "rank COMPLETION SUMMARY = 10" "$(rk "$VAULT" '## 🏁 COMPLETION SUMMARY (Post-Mortem)')" 10
-eq "rank Related Context = 11" "$(rk "$VAULT" '## 🔗 Related Context')" 11
+eq "rank COMPLETION SUMMARY = 11" "$(rk "$VAULT" '## 🏁 COMPLETION SUMMARY (Post-Mortem)')" 11
+eq "rank Related Context = 12" "$(rk "$VAULT" '## 🔗 Related Context')" 12
 eq "rank Spec still 6" "$(rk "$VAULT" '## 📐 Spec')" 6
 eq "rank Verification Output still 8" "$(rk "$VAULT" '## 📊 Verification Output')" 8
 mkdir -p "$TMP/redlib/.scripts"; red_script lib_section "$TMP/redlib/.scripts/lib_section.sh" || finish

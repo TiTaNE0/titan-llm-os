@@ -979,7 +979,7 @@ tpl_is() { LC_ALL="$1" awk -v h="$2" "$SECTION_AWK"'BEGIN { print sec_is_templat
 eq "$(tpl_is C '## 🧯 Postmortem')" 1 "lib: Postmortem header is a template header (LC_ALL=C)"
 eq "$(awk -v h='## 🧯 Postmortem' "$SECTION_AWK"'BEGIN { print sec_is_template(h) }')" 1 "lib: Postmortem header is a template header (inherited locale)"
 eq "$(tpl_is C '## Postmortem: X')" 0 "lib: '## Postmortem: X' is not a template header"
-eq "$(awk "$SECTION_AWK"'BEGIN { print sec_tpl_idx("## 🧯 Postmortem") sec_tpl_idx("## 🏁 COMPLETION SUMMARY (Post-Mortem)") "," sec_tpl_idx("## 🔗 Related Context") sec_tpl_idx("## 📐 Spec") }')" "910,116" "lib: ranks Postmortem 9, COMPLETION SUMMARY 10, Related Context 11, Spec 6"
+eq "$(awk "$SECTION_AWK"'BEGIN { print sec_tpl_idx("## 🧯 Postmortem") sec_tpl_idx("## 🏁 COMPLETION SUMMARY (Post-Mortem)") "," sec_tpl_idx("## 🔗 Related Context") sec_tpl_idx("## 📐 Spec") }')" "911,126" "lib: ranks Postmortem 9, COMPLETION SUMMARY 11, Related Context 12, Spec 6"
 
 CV="$TMP/createvault"; mkvault "$CV"
 printf '# P\n' > "$CV/01_Projects/P.md"; mkdir -p "$CV/02_Tasks"
