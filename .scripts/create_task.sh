@@ -23,6 +23,10 @@
 # Epic (Git flow rule 2): --epic is required; an open epic task title of the same project
 # (02_Tasks/<project>/<title>.md with type: epic) or the explicit value none.
 #
+# Dependencies: --depends-on <title> (repeatable) writes a depends_on list to the frontmatter;
+# fetch_next_task.sh skips the task until every named task has status done. Without the flag
+# the template's depends_on line is removed, so the output is unchanged.
+#
 # Exit codes:
 #   0  success
 #   1  project passport missing in 01_Projects/ (E1)
@@ -48,6 +52,8 @@ Required:
 Optional:
   --objective <text>         Populate § Declarative Objective with this text instead of the
                              template placeholder (back-compatible: placeholder kept if omitted)
+  --depends-on <title|[[title]]>
+                             Repeatable. Task that must have status done before fetch_next_task.sh returns this task
 
 Exit codes:
   0  success
@@ -63,6 +69,7 @@ PRIORITY=""
 SOURCE_PERSONA=""
 OBJECTIVE=""
 EPIC=""
+DEPS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -72,6 +79,8 @@ while [[ $# -gt 0 ]]; do
     --source-persona) SOURCE_PERSONA="$2"; shift 2 ;;
     --objective)      OBJECTIVE="$2"; shift 2 ;;
     --epic)           EPIC="$2"; shift 2 ;;
+    --depends-on)     if [[ $# -lt 2 || -z "${2-}" ]]; then echo "E3: --depends-on needs a task title" >&2; exit 3; fi
+                      DEPS+=("$2"); shift 2 ;;
     -h|--help)        usage; exit 0 ;;
     *)                echo "Unknown arg: $1" >&2; usage >&2; exit 3 ;;
   esac
@@ -145,6 +154,29 @@ if [[ "$epic_rc" -ne 0 ]]; then
 fi
 if [[ "$EPIC_NORM" == "none" ]]; then EPIC_LINE="epic: none"; else EPIC_LINE="epic: [[$EPIC_NORM]]"; fi
 
+# Pre-condition: each --depends-on is a plain task title. Existence is not checked: a
+# dependency may be created later; fetch keeps this task skipped until it exists and is done.
+DEPS_LINE=""
+if [[ ${#DEPS[@]} -gt 0 ]]; then
+  for raw in "${DEPS[@]}"; do
+    dep="$(epic_norm "$raw")"
+    reason=""
+    if [[ -z "$dep" ]]; then reason="empty task title"
+    elif [[ "$dep" == "none" ]]; then reason="omit --depends-on for no dependencies"
+    elif [[ "$dep" == */* || "$dep" == *'"'* || "$dep" == *\\* || "$dep" == *'['* || "$dep" == *']'* ]]; then
+      reason="title must not contain / \" \\ [ or ]"
+    elif [[ "$dep" == "$TITLE" ]]; then reason="a task cannot depend on itself"
+    fi
+    if [[ -n "$reason" ]]; then
+      echo "E3: invalid --depends-on '$raw': $reason" >&2
+      emit_err E3
+      exit 3
+    fi
+    if [[ -z "$DEPS_LINE" ]]; then DEPS_LINE="\"[[$dep]]\""; else DEPS_LINE="$DEPS_LINE, \"[[$dep]]\""; fi
+  done
+  DEPS_LINE="depends_on: [$DEPS_LINE]"
+fi
+
 # Pre-condition: title must be globally unique across live AND archived tasks.
 # Wiki-links resolve by basename, so a collision anywhere is a hard refusal.
 COLLISION="$(find "$VAULT_DIR/02_Tasks" "$VAULT_DIR/99_Archive/Tasks" -name "$TITLE.md" 2>/dev/null | head -1 || true)"
@@ -172,7 +204,7 @@ TODAY="$(date +%F)"
 # agent-populated section bodies are copied verbatim (blockquote+anchor =
 # present-and-empty per grep_section.sh semantics).
 TMP_FILE="$(mktemp "$TASK_DIR/.create_task.XXXXXX")"
-trap 'rm -f "$TMP_FILE" "$TMP_FILE.epic"' EXIT
+trap 'rm -f "$TMP_FILE" "$TMP_FILE.epic" "$TMP_FILE.deps"' EXIT
 
 sed \
   -e "s|^project: \[\[Project_Name\]\]|project: [[$PROJECT]]|" \
@@ -191,6 +223,19 @@ awk -v line="$EPIC_LINE" '
   $0 == "epic: {{epic}}" { print line; next }
   { print }
 ' "$TMP_FILE" > "$TMP_FILE.epic" && mv "$TMP_FILE.epic" "$TMP_FILE"
+
+# depends_on: replace the template line with the given list, or drop it when no
+# --depends-on was given so tasks without dependencies stay byte-identical to before.
+if [[ -n "$DEPS_LINE" ]] && ! awk '/^---$/ { c++; if (c == 2) exit } c == 1 && /^depends_on:/ { f = 1 } END { exit f ? 0 : 1 }' "$TMP_FILE"; then
+  echo "E1: task template has no 'depends_on:' line" >&2
+  emit_err E1
+  exit 1
+fi
+awk -v line="$DEPS_LINE" '
+  /^---$/ { c++ }
+  c == 1 && /^depends_on:/ { if (line != "") print line; next }
+  { print }
+' "$TMP_FILE" > "$TMP_FILE.deps" && mv "$TMP_FILE.deps" "$TMP_FILE"
 
 # Optional: replace the Declarative Objective placeholder with a real objective.
 # awk -v carries arbitrary text safely (no sed metachar hazards). Back-compatible:

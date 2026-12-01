@@ -5,6 +5,7 @@ priority: medium
 created: {{date}}
 type: task    # or `bug` — bug tasks REQUIRE a regression-test entry in Implementation Plan
 epic: {{epic}}
+depends_on: []    # optional: titles of tasks that must all have status done before fetch_next_task.sh returns this one; set with create_task.sh --depends-on <title> (repeatable)
 ---
 
 # ⚡ Task: {{title}}
@@ -75,6 +76,12 @@ epic: {{epic}}
 > Holds the failure, the saved patch path under 04_Logs/Postmortems/ and the next step.
 > Written only by write_task_section.sh --section postmortem. May be empty.
 <!-- write_task_section section=postmortem -->
+
+## PM Decision
+> Populated by pm-reviewer decide mode (resolution ladder T2) when a task hits a spec ambiguity, a technical constraint or a retry limit.
+> Holds the closed verdict, the basis line and the decision-log fields.
+> Written only by write_task_section.sh --section pm_decision. May be empty.
+<!-- write_task_section section=pm_decision -->
 
 ## 🏁 COMPLETION SUMMARY (Post-Mortem)
 > ⚠️ **Completion Gate:** Agents must NOT fill this section and declare the task done autonomously. The user must explicitly trigger `/close_task` after reviewing the Verification Gateway output. Filling this section without user instruction is a kernel violation (§ 1.3).
