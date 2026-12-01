@@ -19,8 +19,8 @@ if git -C "$VAULT" rev-parse --git-dir >/dev/null 2>&1; then
   eq "git diff HEAD for 03_Brain is empty" "$(git -C "$VAULT" diff HEAD --stat -- 03_Brain)" ""
   eq "no untracked or staged change under 03_Brain" "$(git -C "$VAULT" status --porcelain -- 03_Brain)" ""
 else bad "not a git repo; cannot check 03_Brain"; fi
-eq "03_Brain registry does not yet mention the atoms (registration belongs to the graduate task)" \
-  "$(grep -rlE 'log_decision|decision_lookup' "$VAULT/03_Brain" 2>/dev/null | wc -l | tr -d ' ')" 0
+eq "Tool_Registry registers both atoms (registered by Graduate_Autonomy_v2_1_Kernel)" \
+  "$(grep -cE '^### `(log_decision|decision_lookup)`$' "$VAULT/03_Brain/Tool_Registry.md")" 2
 eq "live 04_Logs/Decisions state unchanged by this run" "$([ -e "$LIVE_DECISIONS" ] && echo yes || echo no)" "$([ "$LIVE_EXISTED_AT_START" = 1 ] && echo yes || echo no)"
 [ ! -e "$LIVE_DECISIONS" ] && ok "live 04_Logs/Decisions does not exist" || bad "live 04_Logs/Decisions exists"
 finish
