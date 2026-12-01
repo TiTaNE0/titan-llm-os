@@ -2,6 +2,7 @@
 project: [[Project_Name]]
 status: todo
 priority: medium
+# lane: chain when absent; quick only via create_task.sh --lane quick when the /new_task quick checklist holds; flipped by task_lane.sh
 created: {{date}}
 type: task    # or `bug` — bug tasks REQUIRE a regression-test entry in Implementation Plan
 epic: {{epic}}

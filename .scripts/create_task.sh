@@ -27,6 +27,11 @@
 # fetch_next_task.sh skips the task until every named task has status done. Without the flag
 # the template's depends_on line is removed, so the output is unchanged.
 #
+# Lane: --lane <quick|chain> (optional) writes a `lane:` frontmatter line, replacing the template's
+# `# lane:` comment line (or, when the template has none, inserted after `priority:`). Without the
+# flag the template is copied verbatim and the lane is absent, which means chain. Read/flipped by
+# task_lane.sh; /execute_task routes on it (Step 5.8).
+#
 # Exit codes:
 #   0  success
 #   1  project passport missing in 01_Projects/ (E1)
@@ -54,6 +59,8 @@ Optional:
                              template placeholder (back-compatible: placeholder kept if omitted)
   --depends-on <title|[[title]]>
                              Repeatable. Task that must have status done before fetch_next_task.sh returns this task
+  --lane <quick|chain>       Execution lane. quick = one builder pass plus the Verification Gateway
+                             (only when the /new_task quick checklist holds); omitted = chain
 
 Exit codes:
   0  success
@@ -69,6 +76,8 @@ PRIORITY=""
 SOURCE_PERSONA=""
 OBJECTIVE=""
 EPIC=""
+LANE=""
+LANE_SET=0
 DEPS=()
 
 while [[ $# -gt 0 ]]; do
@@ -79,6 +88,8 @@ while [[ $# -gt 0 ]]; do
     --source-persona) SOURCE_PERSONA="$2"; shift 2 ;;
     --objective)      OBJECTIVE="$2"; shift 2 ;;
     --epic)           EPIC="$2"; shift 2 ;;
+    --lane)           if [[ $# -lt 2 ]]; then echo "E3: --lane needs a value (allowed: quick chain)" >&2; exit 3; fi
+                      LANE="$2"; LANE_SET=1; shift 2 ;;
     --depends-on)     if [[ $# -lt 2 || -z "${2-}" ]]; then echo "E3: --depends-on needs a task title" >&2; exit 3; fi
                       DEPS+=("$2"); shift 2 ;;
     -h|--help)        usage; exit 0 ;;
@@ -115,6 +126,10 @@ validate_priority() {
 
 if ! validate_priority "$PRIORITY"; then
   echo "E3: invalid --priority '$PRIORITY' (allowed: $ALLOWED_PRIORITIES)" >&2; emit_err E3; exit 3
+fi
+
+if [[ "$LANE_SET" -eq 1 && "$LANE" != "quick" && "$LANE" != "chain" ]]; then
+  echo "E3: invalid --lane '$LANE' (allowed: quick chain)" >&2; emit_err E3; exit 3
 fi
 
 # ============================================================================
@@ -204,7 +219,7 @@ TODAY="$(date +%F)"
 # agent-populated section bodies are copied verbatim (blockquote+anchor =
 # present-and-empty per grep_section.sh semantics).
 TMP_FILE="$(mktemp "$TASK_DIR/.create_task.XXXXXX")"
-trap 'rm -f "$TMP_FILE" "$TMP_FILE.epic" "$TMP_FILE.deps"' EXIT
+trap 'rm -f "$TMP_FILE" "$TMP_FILE.epic" "$TMP_FILE.deps" "$TMP_FILE.lane"' EXIT
 
 sed \
   -e "s|^project: \[\[Project_Name\]\]|project: [[$PROJECT]]|" \
@@ -236,6 +251,26 @@ awk -v line="$DEPS_LINE" '
   c == 1 && /^depends_on:/ { if (line != "") print line; next }
   { print }
 ' "$TMP_FILE" > "$TMP_FILE.deps" && mv "$TMP_FILE.deps" "$TMP_FILE"
+
+# lane: replace the template's `# lane:` comment line with `lane: <v>`, or insert it after the
+# frontmatter `priority:` line when the template has no such line. Skipped without --lane so the
+# output stays byte-identical to the template copy.
+if [[ "$LANE_SET" -eq 1 ]]; then
+  if awk '/^---$/ { c++; if (c == 2) exit } c == 1 && /^# lane:/ { f = 1 } END { exit f ? 0 : 1 }' "$TMP_FILE"; then
+    awk -v lane="$LANE" '
+      /^---$/ { c++ }
+      c == 1 && /^# lane:/ && !done { print "lane: " lane; done=1; next }
+      { print }
+    ' "$TMP_FILE" > "$TMP_FILE.lane"
+  else
+    awk -v lane="$LANE" '
+      /^---$/ { c++ }
+      { print }
+      c == 1 && /^priority:/ && !done { print "lane: " lane; done=1 }
+    ' "$TMP_FILE" > "$TMP_FILE.lane"
+  fi
+  mv "$TMP_FILE.lane" "$TMP_FILE"
+fi
 
 # Optional: replace the Declarative Objective placeholder with a real objective.
 # awk -v carries arbitrary text safely (no sed metachar hazards). Back-compatible:
